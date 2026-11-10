@@ -344,7 +344,14 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                 {/* Price & 1D / 5D Change (Two Rows) */}
                 <div className="flex flex-col gap-2">
                   <div className="flex items-baseline justify-between">
-                    <span className="text-[10px] uppercase tracking-wider opacity-40 font-bold">Last Price</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] uppercase tracking-wider opacity-40 font-bold">Last Price</span>
+                      {idx.session_tag && idx.session_tag !== 'REG' && (
+                        <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                          {idx.session_tag === 'PRE' ? 'PRE-MKT' : 'AFTER-HRS'}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-2xl font-mono font-black">
                       ${idx.price != null ? Number(idx.price).toFixed(2) : '—'}
                     </div>
@@ -357,7 +364,9 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                           : 'bg-rose-500/15 text-rose-400 border-rose-500/25'
                       }`}
                     >
-                      <span className="opacity-70 text-[10px]">1D</span>
+                      <span className="opacity-70 text-[10px]">
+                        {idx.session_tag === 'PRE' ? '1D (Pre)' : idx.session_tag === 'POST' ? '1D (Post)' : '1D'}
+                      </span>
                       <span>{fmtPct(chg1d)}</span>
                     </div>
                     <div

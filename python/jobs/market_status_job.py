@@ -69,8 +69,8 @@ def safe_round(val, digits=2):
         return None
 
 
-def analyze_index_series(df: pd.DataFrame, meta: dict) -> dict:
-    """Computes live MAs, slopes, distances, and traffic light for an index ETF."""
+def analyze_index_series(df: pd.DataFrame, meta: dict, ticker_info: dict = None) -> dict:
+    """Computes live MAs, slopes, distances, and traffic light for an index ETF, incorporating live premarket/postmarket quotes."""
     if df is None or df.empty:
         return {
             **meta,
@@ -93,11 +93,37 @@ def analyze_index_series(df: pd.DataFrame, meta: dict) -> dict:
     sma50_s = closes.rolling(50).mean()
     sma200_s = closes.rolling(200).mean()
 
-    price = float(closes.iloc[-1])
-    prev_close = float(closes.iloc[-2]) if len(closes) >= 2 else price
-    close_5d_ago = float(closes.iloc[-6]) if len(closes) >= 6 else prev_close
+    hist_last = float(closes.iloc[-1])
+    hist_prev = float(closes.iloc[-2]) if len(closes) >= 2 else hist_last
+    close_5d_ago = float(closes.iloc[-6]) if len(closes) >= 6 else hist_prev
 
-    change_1d_pct = ((price - prev_close) / prev_close) * 100.0 if prev_close else 0.0
+    # Inspect live ticker info for pre-market / post-market price
+    info = ticker_info or {}
+    pre_price = info.get("preMarketPrice")
+    post_price = info.get("postMarketPrice")
+    reg_price = info.get("regularMarketPrice")
+    market_state = info.get("marketState") or "REGULAR"
+
+    price = hist_last
+    session_tag = "REG"
+    change_1d_pct = ((hist_last - hist_prev) / hist_prev) * 100.0 if hist_prev else 0.0
+
+    if market_state == "PRE" and pre_price is not None and pre_price > 0:
+        price = float(pre_price)
+        session_tag = "PRE"
+        # In premarket, change is measured against yesterday's regular close (hist_last)
+        change_1d_pct = ((price - hist_last) / hist_last) * 100.0 if hist_last else 0.0
+    elif market_state == "POST" and post_price is not None and post_price > 0:
+        price = float(post_price)
+        session_tag = "POST"
+        change_1d_pct = ((price - hist_last) / hist_last) * 100.0 if hist_last else 0.0
+    elif reg_price is not None and reg_price > 0:
+        price = float(reg_price)
+        # If today's regular session is live and regularMarketPreviousClose is available
+        reg_prev = info.get("regularMarketPreviousClose")
+        base_prev = float(reg_prev) if reg_prev else hist_prev
+        change_1d_pct = ((price - base_prev) / base_prev) * 100.0 if base_prev else 0.0
+
     change_5d_pct = ((price - close_5d_ago) / close_5d_ago) * 100.0 if close_5d_ago else 0.0
 
     ema10 = float(ema10_s.iloc[-1])
@@ -160,6 +186,8 @@ def analyze_index_series(df: pd.DataFrame, meta: dict) -> dict:
     return {
         **meta,
         "price": safe_round(price),
+        "session_tag": session_tag,
+        "market_state": market_state,
         "change_1d_pct": safe_round(change_1d_pct),
         "change_5d_pct": safe_round(change_5d_pct),
         "ema10": safe_round(ema10),
@@ -191,11 +219,21 @@ def fetch_live_market_and_options_data():
     all_tickers = [m["symbol"] for m in INDEX_CONFIG] + MACRO_OPTION_TICKERS
     data = yf.download(all_tickers, period="1y", group_by="ticker", threads=True, progress=False)
 
+    # Fetch live quotes/info for all tickers (pre-market, regular, post-market)
+    ticker_objects = yf.Tickers(" ".join(all_tickers))
+    live_infos = {}
+    for sym in all_tickers:
+        try:
+            t = ticker_objects.tickers.get(sym)
+            live_infos[sym] = t.info if t else {}
+        except Exception:
+            live_infos[sym] = {}
+
     indices = {}
     for meta in INDEX_CONFIG:
         sym = meta["symbol"]
         df = data[sym] if sym in data else pd.DataFrame()
-        indices[sym] = analyze_index_series(df, meta)
+        indices[sym] = analyze_index_series(df, meta, live_infos.get(sym))
 
     # Calculate Equal-Weight (RSP) vs Cap-Weight (SPY & QQQ) Rotation
     rsp = indices.get("RSP", {})
@@ -239,9 +277,30 @@ def fetch_live_market_and_options_data():
         s = data[ticker_sym]["Close"].dropna()
         if len(s) < 5:
             return None
-        last = float(s.iloc[-1])
-        prev = float(s.iloc[-2]) if len(s) >= 2 else last
-        chg1d = ((last - prev) / prev) * 100.0 if prev else 0.0
+        hist_last = float(s.iloc[-1])
+        hist_prev = float(s.iloc[-2]) if len(s) >= 2 else hist_last
+
+        inf = live_infos.get(ticker_sym) or {}
+        m_state = inf.get("marketState") or "REGULAR"
+        pre_p = inf.get("preMarketPrice")
+        post_p = inf.get("postMarketPrice")
+        reg_p = inf.get("regularMarketPrice")
+
+        last = hist_last
+        chg1d = ((hist_last - hist_prev) / hist_prev) * 100.0 if hist_prev else 0.0
+
+        if m_state == "PRE" and pre_p is not None and pre_p > 0:
+            last = float(pre_p)
+            chg1d = ((last - hist_last) / hist_last) * 100.0 if hist_last else 0.0
+        elif m_state == "POST" and post_p is not None and post_p > 0:
+            last = float(post_price)
+            chg1d = ((last - hist_last) / hist_last) * 100.0 if hist_last else 0.0
+        elif reg_p is not None and reg_p > 0:
+            last = float(reg_p)
+            reg_prev = inf.get("regularMarketPreviousClose")
+            base_prev = float(reg_prev) if reg_prev else hist_prev
+            chg1d = ((last - base_prev) / base_prev) * 100.0 if base_prev else 0.0
+
         ema20 = float(s.ewm(span=20, adjust=False).mean().iloc[-1])
         sma50 = float(s.rolling(50).mean().iloc[-1]) if len(s) >= 50 else ema20
         return {

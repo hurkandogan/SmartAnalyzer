@@ -342,8 +342,15 @@ export default function MarketStatusCockpit({ onNavigateStrategy, compact = fals
 
                 {/* Price (Row 1) & 1D / 5D Change Pills (Row 2) */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="text-2xl font-mono font-extrabold text-white leading-none">
-                    ${idx.price != null ? Number(idx.price).toFixed(2) : '—'}
+                  <div className="flex items-center justify-between">
+                    <div className="text-2xl font-mono font-extrabold text-white leading-none">
+                      ${idx.price != null ? Number(idx.price).toFixed(2) : '—'}
+                    </div>
+                    {idx.session_tag && idx.session_tag !== 'REG' && (
+                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono">
+                        {idx.session_tag === 'PRE' ? 'PRE-MKT' : 'AFTER-HRS'}
+                      </span>
+                    )}
                   </div>
                   <div className="grid grid-cols-2 gap-2 font-mono text-xs">
                     <span
@@ -353,7 +360,8 @@ export default function MarketStatusCockpit({ onNavigateStrategy, compact = fals
                           : 'bg-rose-500/15 text-rose-300 border-rose-500/25'
                       }`}
                     >
-                      1D: {fmtPct(chg1d)}
+                      {idx.session_tag === 'PRE' ? '1D (Pre): ' : idx.session_tag === 'POST' ? '1D (Post): ' : '1D: '}
+                      {fmtPct(chg1d)}
                     </span>
                     <span
                       className={`px-2.5 py-1 rounded-lg font-bold text-center whitespace-nowrap border ${
