@@ -967,6 +967,17 @@ function EpisodeChartModal({ episode, allSymbolEpisodes, onClose, navigate }) {
   );
 }
 
+const PERF_STORAGE_KEY = 'smartanalyser_perf_lab_filters_v2';
+
+function loadStoredPerfFilters() {
+  try {
+    const raw = localStorage.getItem(PERF_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function AnalysisPerformancePage() {
   const navigate = useNavigate();
 
@@ -980,22 +991,25 @@ export default function AnalysisPerformancePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Controls & Filters
-  const [activeStrategyTab, setActiveStrategyTab] = useState('status'); // 'status' | 'qullamaggie' | 'early_surf' | 'my_portfolio' | 'fundamentals'
-  const [gapDays, setGapDays] = useState(10);
-  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'candidate' | 'watch' | 'upgraded' | 'direct_candidate'
-  const [convictionFilter, setConvictionFilter] = useState('all'); // 'all' | 'a_plus' | 'a_and_up'
-  const [traitFilter, setTraitFilter] = useState('all');
-  const [returnMode, setReturnMode] = useState('close'); // 'close' | 'peak'
-  const [entryBasis, setEntryBasis] = useState('first_alert'); // 'first_alert' | 'candidate_trigger'
-  const [activeHorizon, setActiveHorizon] = useState('1w'); // '3d' | '1w' | '1m' | '3m' | 'overall'
-  const [includePartial, setIncludePartial] = useState(true);
-  const [onlyMultiWave, setOnlyMultiWave] = useState(false);
-  const [onlyMyTraded, setOnlyMyTraded] = useState(false);
+  // Cached stored filters from localStorage
+  const stored = useMemo(() => loadStoredPerfFilters(), []);
+
+  // Controls & Filters (Initialized from localStorage if available)
+  const [activeStrategyTab, setActiveStrategyTab] = useState(() => stored.activeStrategyTab ?? 'status');
+  const [gapDays, setGapDays] = useState(() => stored.gapDays ?? 10);
+  const [statusFilter, setStatusFilter] = useState(() => stored.statusFilter ?? 'all');
+  const [convictionFilter, setConvictionFilter] = useState(() => stored.convictionFilter ?? 'all');
+  const [traitFilter, setTraitFilter] = useState(() => stored.traitFilter ?? 'all');
+  const [returnMode, setReturnMode] = useState(() => stored.returnMode ?? 'close');
+  const [entryBasis, setEntryBasis] = useState(() => stored.entryBasis ?? 'first_alert');
+  const [activeHorizon, setActiveHorizon] = useState(() => stored.activeHorizon ?? '1w');
+  const [includePartial, setIncludePartial] = useState(() => stored.includePartial ?? true);
+  const [onlyMultiWave, setOnlyMultiWave] = useState(() => stored.onlyMultiWave ?? false);
+  const [onlyMyTraded, setOnlyMyTraded] = useState(() => stored.onlyMyTraded ?? false);
   const [selectedBucketId, setSelectedBucketId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState('start_date');
-  const [sortDir, setSortDir] = useState('desc');
+  const [sortBy, setSortBy] = useState(() => stored.sortBy ?? 'start_date');
+  const [sortDir, setSortDir] = useState(() => stored.sortDir ?? 'desc');
   const [selectedEpisode, setSelectedEpisode] = useState(null);
 
   const strategyEpisodeType = activeStrategyTab === 'early_surf' ? 'early_surf' : 'qullamaggie';
@@ -1005,8 +1019,8 @@ export default function AnalysisPerformancePage() {
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth() + 1; // 1-12
 
-  const [selectedYear, setSelectedYear] = useState(() => currentYear);
-  const [selectedMonths, setSelectedMonths] = useState(() => [currentMonth]);
+  const [selectedYear, setSelectedYear] = useState(() => stored.selectedYear ?? currentYear);
+  const [selectedMonths, setSelectedMonths] = useState(() => Array.isArray(stored.selectedMonths) && stored.selectedMonths.length > 0 ? stored.selectedMonths : [currentMonth]);
 
   // Group episodes counts by year and month for the active strategy
   const { availableYears, episodesCountByYear, episodesCountByMonth } = useMemo(() => {
@@ -1139,6 +1153,48 @@ export default function AnalysisPerformancePage() {
       active = false;
     };
   }, [gapDays]);
+
+  // Persist filter states to localStorage on every change
+  useEffect(() => {
+    try {
+      const payload = {
+        activeStrategyTab,
+        gapDays,
+        statusFilter,
+        convictionFilter,
+        traitFilter,
+        returnMode,
+        entryBasis,
+        activeHorizon,
+        includePartial,
+        onlyMultiWave,
+        onlyMyTraded,
+        selectedYear,
+        selectedMonths,
+        sortBy,
+        sortDir,
+      };
+      localStorage.setItem(PERF_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore quota / storage errors
+    }
+  }, [
+    activeStrategyTab,
+    gapDays,
+    statusFilter,
+    convictionFilter,
+    traitFilter,
+    returnMode,
+    entryBasis,
+    activeHorizon,
+    includePartial,
+    onlyMultiWave,
+    onlyMyTraded,
+    selectedYear,
+    selectedMonths,
+    sortBy,
+    sortDir,
+  ]);
 
   const myPortfolio = rawData.my_portfolio_analysis || null;
 

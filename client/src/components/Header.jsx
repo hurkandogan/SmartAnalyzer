@@ -1,9 +1,9 @@
 import React from 'react';
-import { Activity, Radio } from 'lucide-react';
+import { Activity, Radio, RefreshCw } from 'lucide-react';
 import { useLocation, Link } from 'react-router-dom';
 import { cn } from '../utils';
 
-export default function Header({ connected }) {
+export default function Header({ connected, refreshing, onRefresh }) {
   const location = useLocation();
   const activePage = location.pathname === '/' ? 'dashboard' : 
                      location.pathname === '/universe' ? 'universe' :
@@ -50,8 +50,24 @@ export default function Header({ connected }) {
         </Link>
       </div>
 
-      <div className="flex items-center gap-3 px-4 py-2 rounded-full bg-black/40 border border-white/5 shadow-inner">
-        <span className="text-sm font-medium text-white/70">IBKR Status</span>
+      <button
+        type="button"
+        onClick={onRefresh}
+        title="IBKR Status • Click to re-check connection"
+        className="flex items-center gap-3 px-4 py-2 rounded-full bg-black/40 hover:bg-black/60 border border-white/5 hover:border-white/20 shadow-inner transition-all cursor-pointer group"
+      >
+        <div className="flex items-center gap-1.5">
+          <span className="text-sm font-medium text-white/70 group-hover:text-white transition-colors">
+            IBKR Status
+          </span>
+          <RefreshCw
+            size={12}
+            className={cn(
+              "text-white/30 group-hover:text-white/70 transition-transform",
+              refreshing && "animate-spin text-indigo-400"
+            )}
+          />
+        </div>
         <div className="flex items-center gap-2">
           <div className="relative flex items-center justify-center">
             <div className={cn(
@@ -70,7 +86,7 @@ export default function Header({ connected }) {
             {connected ? 'CONNECTED' : 'DISCONNECTED'}
           </span>
         </div>
-      </div>
+      </button>
     </header>
   );
 }
