@@ -125,9 +125,20 @@ async def get_status():
     """
     Returns the current status of the Python service and connections.
     """
+    is_connected = False
+    if ibkr_service:
+        try:
+            if ibkr_service.ib and ibkr_service.ib.isConnected():
+                is_connected = True
+            else:
+                is_connected = await ibkr_service.ensure_connected()
+        except Exception as e:
+            logger.warning(f"Error checking IBKR connection status: {e}")
+            is_connected = False
+
     return {
         "status": "running",
-        "ibkr_connected": ibkr_service.ib.isConnected() if ibkr_service else False
+        "ibkr_connected": bool(is_connected)
     }
 
 @app.get("/api/portfolio")

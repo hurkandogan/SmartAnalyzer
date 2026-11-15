@@ -19,17 +19,18 @@ class IBKRService:
     async def connect(self) -> bool:
         if self.lock is None:
             self.lock = asyncio.Lock()
-        if self.ib is None:
-            import ib_insync.util
-            ib_insync.util.getLoop = asyncio.get_running_loop
-            self.ib = IB()
             
         async with self.lock:
-            if self.ib.isConnected():
+            if self.ib and self.ib.isConnected():
                 return True
             try:
+                import ib_insync.util
+                ib_insync.util.getLoop = asyncio.get_running_loop
+                if self.ib is None or not self.ib.isConnected():
+                    self.ib = IB()
+
                 logger.info(f"Connecting to IBKR TWS/Gateway at {self.host}:{self.port} (clientId={self.client_id})...")
-                await self.ib.connectAsync(self.host, self.port, clientId=self.client_id)
+                await self.ib.connectAsync(self.host, self.port, clientId=self.client_id, timeout=3.0)
                 # Set delayed market data type (3 = delayed, 1 = realtime, 4 = delayed-frozen)
                 self.ib.reqMarketDataType(3)
                 logger.info("Connected to IBKR successfully (delayed market data active).")
