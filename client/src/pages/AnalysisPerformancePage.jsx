@@ -1464,11 +1464,17 @@ export default function AnalysisPerformancePage() {
   // 6. Hall of Fame (Best Performers) & Hall of Shame (Worst Performers)
   const { bestPerformers, worstPerformers } = useMemo(() => {
     const withVal = filteredEpisodes
-      .map((ep) => ({
-        ep,
-        traj: getEpisodeTrajectory(ep, entryBasis),
-        val: getEpisodeHorizonValue(ep, activeHorizon, returnMode, includePartial, entryBasis),
-      }))
+      .map((ep) => {
+        const traj = getEpisodeTrajectory(ep, entryBasis);
+        const val = getEpisodeHorizonValue(ep, activeHorizon, returnMode, includePartial, entryBasis);
+        const h = activeHorizon === 'overall' ? null : traj?.horizons?.[activeHorizon];
+        return {
+          ep,
+          traj,
+          val,
+          h,
+        };
+      })
       .filter((x) => x.val !== null && x.val !== undefined && !Number.isNaN(x.val));
 
     const sortedDesc = [...withVal].sort((a, b) => b.val - a.val);
@@ -2591,58 +2597,78 @@ export default function AnalysisPerformancePage() {
               </div>
 
               <div className="space-y-2.5 max-h-[620px] overflow-y-auto custom-scrollbar pr-1">
-                {bestPerformers.map(({ ep, traj, val }, idx) => (
-                  <div
-                    key={ep.id}
-                    onClick={() => setSelectedEpisode(ep)}
-                    className="flex items-center justify-between p-3 rounded-xl bg-black/40 hover:bg-emerald-500/10 border border-white/5 hover:border-emerald-500/30 transition-all cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-black flex items-center justify-center">
-                        #{idx + 1}
-                      </span>
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-black text-white">{ep.symbol}</span>
-                          <ConvictionBadge ep={ep} />
-                          {ep.total_episodes_for_symbol > 1 && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold">
-                              Wave #{ep.episode_number}/{ep.total_episodes_for_symbol}
-                            </span>
-                          )}
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
-                              ep.peak_status === 'candidate'
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : 'bg-amber-500/20 text-amber-300'
-                            }`}
-                          >
-                            {ep.peak_status} ({ep.initial_score})
-                          </span>
-                          {ep.initial_reason?.is_tight && (
-                            <span className="text-[10px] text-teal-300/80">Tight</span>
-                          )}
-                          {ep.initial_reason?.is_dry && (
-                            <span className="text-[10px] text-sky-300/80">Dry</span>
-                          )}
-                          <MyTradeBadge myTrade={ep.my_trade} />
-                        </div>
-                        <div className="text-xs text-white/45 mt-0.5">
-                          {traj.entry_date} ({ep.alert_days}d alerts) • Entry: ${traj.entry_price}
-                        </div>
-                      </div>
-                    </div>
+                {bestPerformers.map(({ ep, traj, val, h }, idx) => {
+                  const shortH = activeHorizon.toUpperCase();
+                  const isCompleted = activeHorizon === 'overall' ? true : Boolean(h?.completed);
+                  const daysAvail = h?.days_available ?? traj?.trading_days_elapsed ?? 0;
+                  const targetDays = h?.target_days ?? 63;
+                  
+                  const statusTag = activeHorizon === 'overall'
+                    ? (returnMode === 'peak' ? 'Overall Peak' : 'Overall Close')
+                    : returnMode === 'peak'
+                      ? (isCompleted ? `${shortH} Peak` : `${shortH} Peak (${daysAvail}d ⏳)`)
+                      : (isCompleted ? `${shortH} Close` : `In-Progress (${daysAvail}/${targetDays}d ⏳)`);
 
-                    <div className="text-right">
-                      <div className="text-base font-mono font-black text-emerald-300">
-                        {formatPct(val)}
+                  const horizonPeak = activeHorizon === 'overall'
+                    ? traj?.mfe
+                    : (h?.max_gain !== null && h?.max_gain !== undefined ? h.max_gain : traj?.mfe);
+
+                  return (
+                    <div
+                      key={ep.id}
+                      onClick={() => setSelectedEpisode(ep)}
+                      className="flex items-center justify-between p-3 rounded-xl bg-black/40 hover:bg-emerald-500/10 border border-white/5 hover:border-emerald-500/30 transition-all cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-black flex items-center justify-center">
+                          #{idx + 1}
+                        </span>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-white">{ep.symbol}</span>
+                            <ConvictionBadge ep={ep} />
+                            {ep.total_episodes_for_symbol > 1 && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold">
+                                Wave #{ep.episode_number}/{ep.total_episodes_for_symbol}
+                              </span>
+                            )}
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
+                                ep.peak_status === 'candidate'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              {ep.peak_status} ({ep.initial_score})
+                            </span>
+                            {ep.initial_reason?.is_tight && (
+                              <span className="text-[10px] text-teal-300/80">Tight</span>
+                            )}
+                            {ep.initial_reason?.is_dry && (
+                              <span className="text-[10px] text-sky-300/80">Dry</span>
+                            )}
+                            <MyTradeBadge myTrade={ep.my_trade} />
+                          </div>
+                          <div className="text-xs text-white/45 mt-0.5">
+                            {traj.entry_date} ({ep.alert_days}d alerts) • Entry: ${traj.entry_price}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-[11px] font-mono text-white/45">
-                        Max Peak: {formatPct(traj.mfe)} ({traj.mfe_days ?? '—'}d)
+
+                      <div className="text-right">
+                        <div className="text-base font-mono font-black text-emerald-300">
+                          {formatPct(val)}
+                        </div>
+                        <div className="text-[10px] font-mono text-emerald-400/80 font-bold uppercase">
+                          {statusTag}
+                        </div>
+                        <div className="text-[11px] font-mono text-white/45 mt-0.5">
+                          {shortH} Peak: {formatPct(horizonPeak)}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -2661,58 +2687,78 @@ export default function AnalysisPerformancePage() {
               </div>
 
               <div className="space-y-2.5 max-h-[620px] overflow-y-auto custom-scrollbar pr-1">
-                {worstPerformers.map(({ ep, traj, val }, idx) => (
-                  <div
-                    key={ep.id}
-                    onClick={() => setSelectedEpisode(ep)}
-                    className="flex items-center justify-between p-3 rounded-xl bg-black/40 hover:bg-rose-500/10 border border-white/5 hover:border-rose-500/30 transition-all cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-300 text-xs font-black flex items-center justify-center">
-                        #{idx + 1}
-                      </span>
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-black text-white">{ep.symbol}</span>
-                          <ConvictionBadge ep={ep} />
-                          {ep.total_episodes_for_symbol > 1 && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold">
-                              Wave #{ep.episode_number}/{ep.total_episodes_for_symbol}
-                            </span>
-                          )}
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
-                              ep.peak_status === 'candidate'
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : 'bg-amber-500/20 text-amber-300'
-                            }`}
-                          >
-                            {ep.peak_status} ({ep.initial_score})
-                          </span>
-                          {ep.initial_reason?.is_tight && (
-                            <span className="text-[10px] text-teal-300/80">Tight</span>
-                          )}
-                          {ep.initial_reason?.is_dry && (
-                            <span className="text-[10px] text-sky-300/80">Dry</span>
-                          )}
-                          <MyTradeBadge myTrade={ep.my_trade} />
-                        </div>
-                        <div className="text-xs text-white/45 mt-0.5">
-                          {traj.entry_date} ({ep.alert_days}d alerts) • Entry: ${traj.entry_price}
-                        </div>
-                      </div>
-                    </div>
+                {worstPerformers.map(({ ep, traj, val, h }, idx) => {
+                  const shortH = activeHorizon.toUpperCase();
+                  const isCompleted = activeHorizon === 'overall' ? true : Boolean(h?.completed);
+                  const daysAvail = h?.days_available ?? traj?.trading_days_elapsed ?? 0;
+                  const targetDays = h?.target_days ?? 63;
 
-                    <div className="text-right">
-                      <div className="text-base font-mono font-black text-rose-400">
-                        {formatPct(val)}
+                  const statusTag = activeHorizon === 'overall'
+                    ? (returnMode === 'peak' ? 'Overall Peak' : 'Overall Close')
+                    : returnMode === 'peak'
+                      ? (isCompleted ? `${shortH} Peak` : `${shortH} Peak (${daysAvail}d ⏳)`)
+                      : (isCompleted ? `${shortH} Close` : `In-Progress (${daysAvail}/${targetDays}d ⏳)`);
+
+                  const horizonDd = activeHorizon === 'overall'
+                    ? Math.min(0, traj?.mae ?? 0)
+                    : (h?.max_dd !== null && h?.max_dd !== undefined ? Math.min(0, h.max_dd) : Math.min(0, traj?.mae ?? 0));
+
+                  return (
+                    <div
+                      key={ep.id}
+                      onClick={() => setSelectedEpisode(ep)}
+                      className="flex items-center justify-between p-3 rounded-xl bg-black/40 hover:bg-rose-500/10 border border-white/5 hover:border-rose-500/30 transition-all cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-300 text-xs font-black flex items-center justify-center">
+                          #{idx + 1}
+                        </span>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-white">{ep.symbol}</span>
+                            <ConvictionBadge ep={ep} />
+                            {ep.total_episodes_for_symbol > 1 && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold">
+                                Wave #{ep.episode_number}/{ep.total_episodes_for_symbol}
+                              </span>
+                            )}
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
+                                ep.peak_status === 'candidate'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              {ep.peak_status} ({ep.initial_score})
+                            </span>
+                            {ep.initial_reason?.is_tight && (
+                              <span className="text-[10px] text-teal-300/80">Tight</span>
+                            )}
+                            {ep.initial_reason?.is_dry && (
+                              <span className="text-[10px] text-sky-300/80">Dry</span>
+                            )}
+                            <MyTradeBadge myTrade={ep.my_trade} />
+                          </div>
+                          <div className="text-xs text-white/45 mt-0.5">
+                            {traj.entry_date} ({ep.alert_days}d alerts) • Entry: ${traj.entry_price}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-[11px] font-mono text-white/45">
-                        Max DD: {formatPct(Math.min(0, traj.mae ?? 0))} ({traj.mae_days ?? '—'}d)
+
+                      <div className="text-right">
+                        <div className={`text-base font-mono font-black ${getPctColor(val)}`}>
+                          {formatPct(val)}
+                        </div>
+                        <div className="text-[10px] font-mono text-rose-400/80 font-bold uppercase">
+                          {statusTag}
+                        </div>
+                        <div className="text-[11px] font-mono text-white/45 mt-0.5">
+                          {shortH} Max Dip: {formatPct(horizonDd)}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
