@@ -164,6 +164,24 @@ export async function syncGatewayUser(rates) {
 
   // IBKR Cash & Account Summary
   const cashBalances = ibkr.cash || {};
+  const META_CASH_KEYS = new Set([
+    'NetLiquidation',
+    'BuyingPower',
+    'ExcessLiquidity',
+    'MaintMarginReq',
+    'InitMarginReq',
+    'TotalCashValue',
+  ]);
+
+  const cashBreakdown = {};
+  for (const [currency, balance] of Object.entries(cashBalances)) {
+    if (META_CASH_KEYS.has(currency)) continue;
+    const numBal = Number(balance);
+    if (!isNaN(numBal)) {
+      cashBreakdown[currency] = Number(numBal.toFixed(2));
+    }
+  }
+
   const ibkrSummaryRaw = {
     netLiquidation: cashBalances.NetLiquidation || 0,
     buyingPower: cashBalances.BuyingPower || 0,
@@ -171,25 +189,14 @@ export async function syncGatewayUser(rates) {
     maintenanceMargin: cashBalances.MaintMarginReq || 0,
     initialMargin: cashBalances.InitMarginReq || 0,
     totalCashValue: cashBalances.TotalCashValue || 0,
+    cashBreakdown,
   };
 
   let totalCashUsd = 0;
   if (typeof cashBalances.TotalCashValue === 'number' && !isNaN(cashBalances.TotalCashValue)) {
     totalCashUsd = cashBalances.TotalCashValue;
   } else {
-    for (const [currency, balance] of Object.entries(cashBalances)) {
-      if (
-        [
-          'NetLiquidation',
-          'BuyingPower',
-          'ExcessLiquidity',
-          'MaintMarginReq',
-          'InitMarginReq',
-          'TotalCashValue',
-        ].includes(currency)
-      ) {
-        continue;
-      }
+    for (const [currency, balance] of Object.entries(cashBreakdown)) {
       totalCashUsd += toUsd(balance, currency, rates);
     }
   }
@@ -212,6 +219,7 @@ export async function syncGatewayUser(rates) {
     unrealized_pnl_usd: 0,
     sector: 'Cash',
     industry: 'Cash',
+    cash_breakdown: cashBreakdown,
   });
 
   await finalizeUserPortfolio({

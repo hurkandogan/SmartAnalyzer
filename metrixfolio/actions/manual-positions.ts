@@ -10,6 +10,7 @@ interface ManualPositionData {
   avg_cost: number;
   currency: string;
   category_id: string;
+  bucket?: 'core' | 'satellite';
 }
 
 export async function addManualPositionAction(
@@ -51,6 +52,15 @@ export async function addManualPositionAction(
       type = 'CASH';
     }
 
+    const finalCategoryId =
+      data.category_id || (data.bucket === 'core' ? 'defensive' : 'uncategorized');
+    const resolvedBucket: 'core' | 'satellite' =
+      data.bucket === 'core' || data.bucket === 'satellite'
+        ? data.bucket
+        : finalCategoryId === 'defensive'
+          ? 'core'
+          : 'satellite';
+
     await docRef.set({
       id: assetId,
       symbol: symUpper,
@@ -65,11 +75,31 @@ export async function addManualPositionAction(
       unrealized_pnl: '0',
       source: 'MANUAL',
       type: type,
-      category_id: data.category_id || 'uncategorized',
+      category_id: finalCategoryId,
+      bucket: resolvedBucket,
       updated_at: Math.floor(Date.now() / 1000),
     });
 
-    return { success: true, message: 'Manual asset added.' };
+    if (type !== 'CASH' && finalCategoryId !== 'uncategorized') {
+      await adminDb
+        .collection('users')
+        .doc(userId)
+        .collection('settings')
+        .doc('preferences')
+        .set(
+          {
+            symbol_mappings: {
+              [symUpper]: {
+                category_id: finalCategoryId,
+                bucket: resolvedBucket,
+              },
+            },
+          },
+          { merge: true },
+        );
+    }
+
+    return { success: true, message: 'Manual asset added and bucket mapping saved.' };
   } catch (error: any) {
     return { success: false, message: error.message };
   }

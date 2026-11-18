@@ -69,6 +69,13 @@ export async function getAssetsAction(userId: string): Promise<Asset[]> {
           ? parseFloat(data.unrealized_pnl)
           : (currentPrice - avgCost) * amount * multiplier);
 
+      const resolvedBucket: 'core' | 'satellite' =
+        data.bucket === 'core' || data.bucket === 'satellite'
+          ? data.bucket
+          : data.category_id === 'defensive'
+            ? 'core'
+            : 'satellite';
+
       return {
         id: doc.id,
         symbol,
@@ -93,6 +100,8 @@ export async function getAssetsAction(userId: string): Promise<Asset[]> {
         type,
         sector: data.sector || null,
         industry: data.industry || null,
+        bucket: resolvedBucket,
+        cash_breakdown: data.cash_breakdown || null,
       };
     });
 
@@ -103,10 +112,58 @@ export async function getAssetsAction(userId: string): Promise<Asset[]> {
   }
 }
 
+async function persistSymbolMapping(
+  userId: string,
+  symbol: string | undefined,
+  categoryId: string | undefined,
+  bucket: 'core' | 'satellite' | undefined,
+  assetType?: string,
+) {
+  if (!userId || !symbol) return;
+  if (assetType === 'OPTION' || assetType === 'CASH') return;
+  const cleanSym = symbol.trim().toUpperCase();
+  if (!cleanSym) return;
+
+  const resolvedCat =
+    categoryId && categoryId !== 'uncategorized'
+      ? categoryId
+      : bucket === 'core'
+        ? 'defensive'
+        : 'growth';
+  const resolvedBucket: 'core' | 'satellite' =
+    bucket === 'core' || bucket === 'satellite'
+      ? bucket
+      : resolvedCat === 'defensive'
+        ? 'core'
+        : 'satellite';
+
+  try {
+    await adminDb
+      .collection(CollectionType.USERS)
+      .doc(userId)
+      .collection('settings')
+      .doc('preferences')
+      .set(
+        {
+          symbol_mappings: {
+            [cleanSym]: {
+              category_id: resolvedCat,
+              bucket: resolvedBucket,
+            },
+          },
+        },
+        { merge: true },
+      );
+  } catch (err) {
+    console.error('Failed to persist symbol mapping:', err);
+  }
+}
+
 export async function updateAssetCategoryAction(
   userId: string,
   assetId: string,
   categoryId: string,
+  bucket?: 'core' | 'satellite',
 ) {
   if (!userId || !assetId || !categoryId) {
     return { success: false, message: 'Missing parameters.' };
@@ -119,13 +176,69 @@ export async function updateAssetCategoryAction(
       .collection(CollectionType.ASSETS)
       .doc(assetId);
 
+    const snap = await assetRef.get();
+    const existing = snap.exists ? snap.data() : null;
+    const resolvedBucket: 'core' | 'satellite' =
+      bucket || (categoryId === 'defensive' ? 'core' : 'satellite');
+
     await assetRef.update({
       category_id: categoryId,
+      bucket: resolvedBucket,
     });
 
-    return { success: true, message: 'Category updated.' };
+    await persistSymbolMapping(
+      userId,
+      existing?.symbol,
+      categoryId,
+      resolvedBucket,
+      existing?.type,
+    );
+
+    return { success: true, message: 'Category and bucket mapping saved permanently.' };
   } catch (error: any) {
     console.error('Update Category Error:', error);
+    return { success: false, message: error.message };
+  }
+}
+
+export async function updateAssetBucketAction(
+  userId: string,
+  assetId: string,
+  symbol: string,
+  bucket: 'core' | 'satellite',
+) {
+  if (!userId || !assetId || !bucket) {
+    return { success: false, message: 'Missing parameters.' };
+  }
+
+  try {
+    const assetRef = adminDb
+      .collection(CollectionType.USERS)
+      .doc(userId)
+      .collection(CollectionType.ASSETS)
+      .doc(assetId);
+
+    const snap = await assetRef.get();
+    const existing = snap.exists ? snap.data() : null;
+    const currentCat = existing?.category_id;
+    const nextCat =
+      bucket === 'core'
+        ? 'defensive'
+        : currentCat === 'defensive' || !currentCat || currentCat === 'uncategorized'
+          ? 'growth'
+          : currentCat;
+
+    await assetRef.update({
+      bucket,
+      category_id: nextCat,
+      updated_at: Math.floor(Date.now() / 1000),
+    });
+
+    await persistSymbolMapping(userId, symbol || existing?.symbol, nextCat, bucket, existing?.type);
+
+    return { success: true, message: `Moved ${symbol} to ${bucket === 'core' ? 'Core Anchor' : 'Active Satellite'} bucket.` };
+  } catch (error: any) {
+    console.error('Update Asset Bucket Error:', error);
     return { success: false, message: error.message };
   }
 }
@@ -137,6 +250,7 @@ export interface UpdateAssetData {
   avg_cost?: number;
   currency?: string;
   category_id?: string;
+  bucket?: 'core' | 'satellite';
 }
 
 export async function updateAssetAction(
@@ -161,11 +275,20 @@ export async function updateAssetAction(
 
     const updateData: any = {};
 
+    const finalCategoryId = data.category_id ?? existingData?.category_id;
+    const resolvedBucket: 'core' | 'satellite' =
+      data.bucket === 'core' || data.bucket === 'satellite'
+        ? data.bucket
+        : finalCategoryId === 'defensive'
+          ? 'core'
+          : 'satellite';
+
     if (isIbkr) {
       // For IBKR-synced positions, broker is the source of truth for price/qty/cost.
-      // Only allow updating category_id and custom name.
+      // Only allow updating category_id, bucket, and custom name.
       if (data.category_id !== undefined) updateData.category_id = data.category_id;
       if (data.name !== undefined) updateData.name = data.name;
+      updateData.bucket = resolvedBucket;
     } else {
       if (data.symbol !== undefined) updateData.symbol = data.symbol.toUpperCase();
       if (data.name !== undefined) updateData.name = data.name;
@@ -196,13 +319,26 @@ export async function updateAssetAction(
 
       if (data.currency !== undefined) updateData.currency = data.currency;
       if (data.category_id !== undefined) updateData.category_id = data.category_id;
+      updateData.bucket = resolvedBucket;
     }
 
     updateData.updated_at = Math.floor(Date.now() / 1000);
 
     await assetRef.update(updateData);
 
-    return { success: true, message: 'Asset updated successfully.' };
+    // Save symbol -> category & bucket mapping permanently so sold & rebought stocks remember their bucket!
+    const symToSave = data.symbol || existingData?.symbol;
+    if (finalCategoryId && finalCategoryId !== 'uncategorized') {
+      await persistSymbolMapping(
+        userId,
+        symToSave,
+        finalCategoryId,
+        resolvedBucket,
+        existingData?.type,
+      );
+    }
+
+    return { success: true, message: 'Asset updated and symbol mapping saved permanently.' };
   } catch (error: any) {
     console.error('Update Asset Error:', error);
     return { success: false, message: error.message };

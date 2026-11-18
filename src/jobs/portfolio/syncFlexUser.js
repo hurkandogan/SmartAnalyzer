@@ -90,17 +90,20 @@ export async function syncFlexUser(userId, flexCreds, rates) {
 
   // 2. Cash Report -> Single Unified IBKR_USD Cash Position
   let totalCashUsd = 0;
+  const cashBreakdown = {};
   const cashReports = toArray(statement?.CashReport?.CashReportCurrency);
   for (const cash of cashReports) {
     const cAttrs = cash?.$;
     if (!cAttrs || cAttrs.currency === 'BASE_SUMMARY') continue;
     const val = parseFloat(cAttrs.endingCash) || 0;
     const cur = cAttrs.currency || 'USD';
+    cashBreakdown[cur] = Number(val.toFixed(2));
     totalCashUsd += toUsd(val, cur, rates);
   }
 
   if (ibkrSummaryRaw) {
     ibkrSummaryRaw.totalCashValue = totalCashUsd;
+    ibkrSummaryRaw.cashBreakdown = cashBreakdown;
   }
 
   brokerPositions.push({
@@ -121,6 +124,7 @@ export async function syncFlexUser(userId, flexCreds, rates) {
     unrealized_pnl_usd: 0,
     sector: 'Cash',
     industry: 'Cash',
+    cash_breakdown: cashBreakdown,
   });
 
   // 3. Open Positions (Stocks & Options)

@@ -42,6 +42,8 @@ export interface Asset {
   type?: string;
   sector?: string;
   industry?: string;
+  bucket?: 'core' | 'satellite';
+  cash_breakdown?: Record<string, number> | null;
 }
 
 export interface ClosedAsset extends Asset {

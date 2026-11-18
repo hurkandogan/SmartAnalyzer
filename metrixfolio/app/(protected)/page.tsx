@@ -19,11 +19,23 @@ import { AccountSummaryWidget } from '@/components/dashboard/AccountSummaryWidge
 export default function Dashboard() {
   const { user } = useAuth();
   const [dashboardCurrency, setDashboardCurrency] = useState<string>('USD');
+  const [allocationMode, setAllocationMode] = useState<'classic' | 'guardrails'>('classic');
 
   useEffect(() => {
+    try {
+      const savedMode = localStorage.getItem('metrixfolio_allocation_system_mode');
+      if (savedMode === 'classic' || savedMode === 'guardrails') {
+        setAllocationMode(savedMode);
+      }
+    } catch {}
     if (user) {
       getUserPreferenceAction(user.uid, 'preferredDashboardCurrency').then((val) => {
         if (val) setDashboardCurrency(val);
+      });
+      getUserPreferenceAction(user.uid, 'preferredAllocationSystemMode').then((val) => {
+        if (val === 'classic' || val === 'guardrails') {
+          setAllocationMode(val);
+        }
       });
     }
   }, [user]);
@@ -34,7 +46,7 @@ export default function Dashboard() {
       await saveUserPreferenceAction(user.uid, 'preferredDashboardCurrency', currency);
     }
   };
-  const { portfolio, assets, isLoading, isError, history } = usePortfolio();
+  const { portfolio, assets, isLoading, isError, history, mutate } = usePortfolio();
   const { isConfigured, lastSync, isSyncing } = useIBKRSync();
 
   const lastHistory =
@@ -91,7 +103,7 @@ export default function Dashboard() {
           </div>
         </div>
         
-        {portfolio?.categories && (() => {
+        {allocationMode === 'classic' && portfolio?.categories && (() => {
           const totalTarget = portfolio.categories
             .filter(c => c.type !== 'OPTIONS' && c.id !== 'uncategorized')
             .reduce((sum, c) => sum + (c.target_percentage || 0), 0);
@@ -134,6 +146,9 @@ export default function Dashboard() {
                 history={history || []}
                 assets={assets}
                 totalPortfolioValue={portfolio.total_value}
+                allocationMode={allocationMode}
+                onAllocationModeChange={setAllocationMode}
+                onRefreshPortfolio={() => mutate()}
               />
             )}
           </div>

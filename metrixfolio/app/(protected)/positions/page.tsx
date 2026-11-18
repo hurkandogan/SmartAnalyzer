@@ -82,6 +82,7 @@ export default function PositionsPage() {
     avg_cost: '',
     currency: 'USD',
     category_id: '',
+    bucket: 'satellite' as 'core' | 'satellite',
     close_price: '',
   });
   const [closeFormData, setCloseFormData] = useState({
@@ -126,6 +127,12 @@ export default function PositionsPage() {
 
   const openEditModal = (asset: any) => {
     setSelectedAsset(asset);
+    const resolvedBucket: 'core' | 'satellite' =
+      asset.bucket === 'core' || asset.bucket === 'satellite'
+        ? asset.bucket
+        : asset.category_id === 'defensive'
+          ? 'core'
+          : 'satellite';
     setEditForm({
       symbol: asset.symbol || '',
       name: asset.name || '',
@@ -135,6 +142,7 @@ export default function PositionsPage() {
       currency: asset.original_currency || asset.currency || 'USD',
       category_id:
         asset.category_id !== 'uncategorized' ? asset.category_id : '',
+      bucket: resolvedBucket,
       close_price: (asset as ClosedAsset).close_price?.toString() || '',
     });
     modalRef.current?.showModal();
@@ -159,7 +167,10 @@ export default function PositionsPage() {
           amount: parseFloat(editForm.amount),
           avg_cost: parseFloat(editForm.avg_cost),
           currency: editForm.currency,
-          category_id: editForm.category_id || 'uncategorized',
+          category_id:
+            editForm.category_id ||
+            (editForm.bucket === 'core' ? 'defensive' : 'growth'),
+          bucket: editForm.bucket,
         });
 
     if (res.success) {
@@ -515,27 +526,87 @@ export default function PositionsPage() {
               </div>
 
               {!selectedAsset.close_date && (
-                <div className="form-control">
-                  <label className="label">
-                    <span className="label-text">Category</span>
-                  </label>
-                  <select
-                    className="select select-bordered w-full"
-                    value={editForm.category_id}
-                    onChange={(e) =>
-                      setEditForm({ ...editForm, category_id: e.target.value })
-                    }
-                  >
-                    <option value="" disabled>
-                      Choose a category...
-                    </option>
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name} ({cat.target_percentage}%)
+                <>
+                  {selectedAsset.type !== 'OPTION' && selectedAsset.type !== 'CASH' && (
+                    <div className="form-control">
+                      <label className="label">
+                        <span className="label-text font-bold">Bucket (Core &amp; Guardrails)</span>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditForm({
+                              ...editForm,
+                              bucket: 'core',
+                              category_id:
+                                !editForm.category_id || editForm.category_id === 'growth'
+                                  ? 'defensive'
+                                  : editForm.category_id,
+                            })
+                          }
+                          className={`btn btn-sm font-bold ${
+                            editForm.bucket === 'core'
+                              ? 'bg-sky-600 text-white border-sky-400'
+                              : 'btn-ghost bg-base-200'
+                          }`}
+                        >
+                          🛡️ Core Anchor
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditForm({
+                              ...editForm,
+                              bucket: 'satellite',
+                              category_id:
+                                !editForm.category_id || editForm.category_id === 'defensive'
+                                  ? 'growth'
+                                  : editForm.category_id,
+                            })
+                          }
+                          className={`btn btn-sm font-bold ${
+                            editForm.bucket === 'satellite'
+                              ? 'bg-emerald-600 text-white border-emerald-400'
+                              : 'btn-ghost bg-base-200'
+                          }`}
+                        >
+                          🚀 Active Satellite
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="form-control">
+                    <label className="label">
+                      <span className="label-text font-bold">Category (Classic Mode)</span>
+                    </label>
+                    <select
+                      className="select select-bordered w-full"
+                      value={editForm.category_id}
+                      onChange={(e) => {
+                        const nextCat = e.target.value;
+                        setEditForm({
+                          ...editForm,
+                          category_id: nextCat,
+                          bucket: nextCat === 'defensive' ? 'core' : 'satellite',
+                        });
+                      }}
+                    >
+                      <option value="" disabled>
+                        Choose a category...
                       </option>
-                    ))}
-                  </select>
-                </div>
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name} ({cat.target_percentage}%)
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-[11px] text-base-content/55 mt-1.5">
+                      📌 Saved permanently for <strong>{selectedAsset.symbol}</strong> — if you sell and re-buy later, it automatically returns to this bucket &amp; category.
+                    </span>
+                  </div>
+                </>
               )}
 
               <div className="modal-action">
@@ -848,8 +919,23 @@ export default function PositionsPage() {
                           <div className="text-xs opacity-50">{asset.name}</div>
                         </td>
                         <td>
-                          <div className="badge badge-outline">
-                            {getCategoryName(asset.category_id)}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="badge badge-outline">
+                              {getCategoryName(asset.category_id)}
+                            </div>
+                            {asset.type !== 'OPTION' && asset.type !== 'CASH' && (
+                              <span
+                                className={`badge badge-xs font-bold ${
+                                  (asset.bucket || (asset.category_id === 'defensive' ? 'core' : 'satellite')) === 'core'
+                                    ? 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+                                    : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                }`}
+                              >
+                                {(asset.bucket || (asset.category_id === 'defensive' ? 'core' : 'satellite')) === 'core'
+                                  ? '🛡️ Core'
+                                  : '🚀 Satellite'}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="text-right font-mono">{asset.amount}</td>

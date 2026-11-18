@@ -24,6 +24,7 @@ export default function AddManualAssetModal({ categories, onSuccess }: Props) {
     avg_cost: '',
     currency: 'USD',
     category_id: '',
+    bucket: 'satellite' as 'core' | 'satellite',
   });
 
   const selectedCategory = categories.find((c) => c.id === form.category_id);
@@ -40,7 +41,8 @@ export default function AddManualAssetModal({ categories, onSuccess }: Props) {
       amount: parseFloat(form.amount),
       avg_cost: isCash ? 1.0 : parseFloat(form.avg_cost),
       currency: form.currency,
-      category_id: form.category_id || 'uncategorized',
+      category_id: form.category_id || (form.bucket === 'core' ? 'defensive' : 'growth'),
+      bucket: form.bucket,
     });
 
     if (res.success) {
@@ -52,6 +54,7 @@ export default function AddManualAssetModal({ categories, onSuccess }: Props) {
         avg_cost: '',
         currency: 'USD',
         category_id: '',
+        bucket: 'satellite',
       });
       onSuccess(); // Listeyi tazele
     } else {
@@ -74,13 +77,64 @@ export default function AddManualAssetModal({ categories, onSuccess }: Props) {
           <h3 className="mb-4 text-lg font-bold">Add Manual Asset</h3>
 
           <form onSubmit={handleSubmit} className="space-y-3">
+            {/* Bucket (Core vs Satellite) */}
+            {!isCash && (
+              <div className="flex items-center gap-4">
+                <label className="w-32 shrink-0 text-sm font-bold">Bucket</label>
+                <div className="grid grid-cols-2 gap-2 flex-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        bucket: 'core',
+                        category_id: form.category_id || 'defensive',
+                      })
+                    }
+                    className={`btn btn-sm font-bold ${
+                      form.bucket === 'core'
+                        ? 'bg-sky-600 text-white border-sky-400'
+                        : 'btn-ghost bg-base-200'
+                    }`}
+                  >
+                    🛡️ Core Anchor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        bucket: 'satellite',
+                        category_id:
+                          form.category_id === 'defensive' ? 'growth' : form.category_id || 'growth',
+                      })
+                    }
+                    className={`btn btn-sm font-bold ${
+                      form.bucket === 'satellite'
+                        ? 'bg-emerald-600 text-white border-emerald-400'
+                        : 'btn-ghost bg-base-200'
+                    }`}
+                  >
+                    🚀 Active Satellite
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Category */}
             <div className="flex items-center gap-4">
               <label className="w-32 shrink-0 text-sm font-bold">Category</label>
               <select
                 className="select select-bordered select-primary flex-1"
                 value={form.category_id}
-                onChange={(e) => setForm({ ...form, category_id: e.target.value })}
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  setForm({
+                    ...form,
+                    category_id: nextCat,
+                    bucket: nextCat === 'defensive' ? 'core' : 'satellite',
+                  });
+                }}
               >
                 <option value="">Uncategorized</option>
                 {categories.map((c) => (

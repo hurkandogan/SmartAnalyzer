@@ -133,6 +133,13 @@ export function buildUnifiedAssetPayload(pos, existingAsset, rates) {
 
   const preservedCat = existingAsset?.category_id || pos.category_id;
   const categoryId = normalizeCategoryId(preservedCat, type, amount);
+  const rawBucket = existingAsset?.bucket || pos.bucket;
+  const bucket =
+    rawBucket === 'core' || rawBucket === 'satellite'
+      ? rawBucket
+      : categoryId === 'defensive'
+        ? 'core'
+        : 'satellite';
 
   let sector = pos.sector || existingAsset?.sector || null;
   let industry = pos.industry || existingAsset?.industry || null;
@@ -156,7 +163,7 @@ export function buildUnifiedAssetPayload(pos, existingAsset, rates) {
     pnl_percent: pnlPercent,
   };
 
-  return {
+  const payload = {
     id: pos.id,
     symbol: pos.symbol,
     name: pos.name || existingAsset?.name || pos.symbol,
@@ -175,6 +182,7 @@ export function buildUnifiedAssetPayload(pos, existingAsset, rates) {
     source: pos.source || 'IBKR',
     type,
     category_id: categoryId,
+    bucket,
     is_active: true,
     strike: pos.strike ? String(pos.strike) : null,
     right: pos.right || null,
@@ -184,6 +192,13 @@ export function buildUnifiedAssetPayload(pos, existingAsset, rates) {
     prices,
     metrics,
   };
+
+  const cashBreakdown = pos.cash_breakdown || existingAsset?.cash_breakdown;
+  if (cashBreakdown && typeof cashBreakdown === 'object') {
+    payload.cash_breakdown = cashBreakdown;
+  }
+
+  return payload;
 }
 
 /**
@@ -278,6 +293,7 @@ async function processManualAssets(userId, existingAssets, rates) {
         type: secType === 'OPT' ? 'OPTION' : secType === 'CRYPTO' ? 'CRYPTO' : 'ASSET',
         source: 'MANUAL',
         category_id: asset.category_id,
+        bucket: asset.bucket,
         original_currency: rawCurrency,
         original_avg_cost: rawAvgCost,
         avg_cost_usd: avgCostUsd,
@@ -316,8 +332,15 @@ export async function finalizeUserPortfolio({
   shouldPruneBrokerAssets = false,
 }) {
   const db = getDb();
-  const existingAssets = await getUserAssets(userId);
+  const [existingAssets, prefSnap, closedSnap] = await Promise.all([
+    getUserAssets(userId),
+    db.collection('users').doc(userId).collection('settings').doc('preferences').get(),
+    db.collection('users').doc(userId).collection('closed_positions').get(),
+  ]);
+
   const existingMap = new Map(existingAssets.map((a) => [a.id, a]));
+  const symbolMappings = prefSnap.exists ? prefSnap.data()?.symbol_mappings || {} : {};
+  const newMappingsToSave = {};
 
   // Also map by symbol/legacy ID so category assignments aren't lost if option ID format was upgraded
   const legacyCategoryBySymbol = new Map();
@@ -326,9 +349,17 @@ export async function finalizeUserPortfolio({
       legacyCategoryBySymbol.set(`${a.symbol}_${a.type || 'ASSET'}`, a.category_id);
     }
   }
+  // Also check closed positions for previous category/bucket assignment
+  for (const d of closedSnap.docs) {
+    const cd = d.data();
+    if (cd?.symbol && cd?.category_id && cd.category_id !== 'uncategorized') {
+      const key = `${cd.symbol}_${cd.type || 'ASSET'}`;
+      if (!legacyCategoryBySymbol.has(key)) {
+        legacyCategoryBySymbol.set(key, cd.category_id);
+      }
+    }
+  }
 
-  // Fetch closed positions so we don't re-open manually closed positions on Flex Query
-  const closedSnap = await db.collection('users').doc(userId).collection('closed_positions').get();
   const closedIds = new Set(closedSnap.docs.map((d) => d.id));
 
   const seenBrokerIds = new Set();
@@ -344,14 +375,45 @@ export async function finalizeUserPortfolio({
       existingMap.get(`IBKR_${(pos.symbol || '').replace(/\s+/g, '')}`) ||
       existingMap.get(`FLEX_${(pos.symbol || '').replace(/\s+/g, '')}`);
 
-    if (!pos.category_id && !existing?.category_id) {
-      const fallbackCat = legacyCategoryBySymbol.get(`${pos.symbol}_${pos.type || 'ASSET'}`);
-      if (fallbackCat) pos.category_id = fallbackCat;
+    const cleanSym = (pos.symbol || '').toUpperCase();
+    const savedSymMapping = symbolMappings[cleanSym];
+
+    if (!pos.category_id && (!existing?.category_id || existing.category_id === 'uncategorized')) {
+      if (savedSymMapping?.category_id && pos.type !== 'OPTION') {
+        pos.category_id = savedSymMapping.category_id;
+      } else {
+        const fallbackCat = legacyCategoryBySymbol.get(`${pos.symbol}_${pos.type || 'ASSET'}`);
+        if (fallbackCat) pos.category_id = fallbackCat;
+      }
+    }
+
+    if (!pos.bucket && !existing?.bucket && savedSymMapping?.bucket && pos.type !== 'OPTION') {
+      pos.bucket = savedSymMapping.bucket;
     }
 
     const unifiedDoc = buildUnifiedAssetPayload(pos, existing, rates);
     await setUserAsset(userId, pos.id, unifiedDoc);
     finalActiveAssets.push(unifiedDoc);
+
+    // Memorize non-option symbol mapping permanently if categorized
+    if (
+      cleanSym &&
+      unifiedDoc.type !== 'OPTION' &&
+      unifiedDoc.type !== 'CASH' &&
+      unifiedDoc.category_id &&
+      unifiedDoc.category_id !== 'uncategorized'
+    ) {
+      if (
+        !savedSymMapping ||
+        savedSymMapping.category_id !== unifiedDoc.category_id ||
+        savedSymMapping.bucket !== unifiedDoc.bucket
+      ) {
+        newMappingsToSave[cleanSym] = {
+          category_id: unifiedDoc.category_id,
+          bucket: unifiedDoc.bucket,
+        };
+      }
+    }
   }
 
   // 2. Delete stale broker or legacy KRAKEN assets
@@ -368,6 +430,20 @@ export async function finalizeUserPortfolio({
         String(asset.id).startsWith('IBKR_') ||
         String(asset.id).startsWith('FLEX_');
       if (isBroker && !seenBrokerIds.has(asset.id)) {
+        // Before pruning sold broker asset, ensure its category & bucket are permanently memorized!
+        const cleanSym = (asset.symbol || '').toUpperCase();
+        if (
+          cleanSym &&
+          asset.type !== 'OPTION' &&
+          asset.type !== 'CASH' &&
+          asset.category_id &&
+          asset.category_id !== 'uncategorized'
+        ) {
+          newMappingsToSave[cleanSym] = {
+            category_id: asset.category_id,
+            bucket: asset.bucket || (asset.category_id === 'defensive' ? 'core' : 'satellite'),
+          };
+        }
         logger.info(`[Calculator] Deleting stale broker asset ${asset.id} for ${userId}`);
         await deleteUserAsset(userId, asset.id);
       }
@@ -397,7 +473,21 @@ export async function finalizeUserPortfolio({
   const manualDocs = await processManualAssets(userId, existingAssets, rates);
   finalActiveAssets.push(...manualDocs);
 
-  // 4. Save IBKR Account Summary with 3 currencies
+  // Persist any newly learned symbol->category/bucket mappings to user preferences
+  if (Object.keys(newMappingsToSave).length > 0) {
+    try {
+      await db
+        .collection('users')
+        .doc(userId)
+        .collection('settings')
+        .doc('preferences')
+        .set({ symbol_mappings: newMappingsToSave }, { merge: true });
+    } catch (err) {
+      logger.warn(`[Calculator] Could not save symbol_mappings for ${userId}: ${err.message}`);
+    }
+  }
+
+  // 4. Save IBKR Account Summary with 3 currencies & native cashBreakdown
   if (ibkrSummaryRaw) {
     const netLiq = Number(ibkrSummaryRaw.netLiquidation) || 0;
     const buyingPower = Number(ibkrSummaryRaw.buyingPower) || 0;
@@ -413,6 +503,7 @@ export async function finalizeUserPortfolio({
       maintenanceMargin: maintMargin,
       initialMargin: initMargin,
       totalCashValue: totalCash,
+      cashBreakdown: ibkrSummaryRaw.cashBreakdown || null,
       multi_currency: {
         netLiquidation: toMultiCurrency(netLiq, rates, 0),
         buyingPower: toMultiCurrency(buyingPower, rates, 0),
