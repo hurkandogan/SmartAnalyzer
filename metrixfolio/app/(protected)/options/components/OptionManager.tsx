@@ -254,11 +254,11 @@ const STRATEGY_PRESETS = [
 ];
 
 export default function OptionManager() {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const modalRef = useRef<HTMLDialogElement>(null);
 
   const { data, mutate, isLoading } = useSWR(
-    user ? ['options-data', user.uid] : null,
+    dataUid ? ['options-data', dataUid] : null,
     async ([_, uid]) => {
       const [optionsData, summaryData] = await Promise.all([
         getOptionsAction(uid),
@@ -689,7 +689,7 @@ export default function OptionManager() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!dataUid) return;
     setIsSubmitting(true);
 
     let buyDateIso = toIsoDate(formData.buy_date);
@@ -732,9 +732,9 @@ export default function OptionManager() {
 
     let res;
     if (editingId) {
-      res = await updateOptionAction(user.uid, editingId, payload);
+      res = await updateOptionAction(dataUid, editingId, payload);
     } else {
-      res = await addOptionAction(user.uid, payload);
+      res = await addOptionAction(dataUid, payload);
     }
 
     if (res.success) {
@@ -748,7 +748,7 @@ export default function OptionManager() {
 
   // Quick 1-click toggle for marking an option as Assigned / Exercised
   const handleQuickAssign = async (opt: OptionPosition) => {
-    if (!user) return;
+    if (!dataUid) return;
     const currentlyAssigned = isOptionAssigned(opt);
     const confirmMsg = currentlyAssigned
       ? `Revert "${opt.symbol} $${opt.strike_price}" back to normal PnL calculation?`
@@ -760,12 +760,12 @@ export default function OptionManager() {
     const closeDate = opt.expiry_date || todayIso;
 
     if (currentlyAssigned) {
-      await updateOptionAction(user.uid, opt.id, {
+      await updateOptionAction(dataUid, opt.id, {
         close_type: 'NORMAL',
         is_assigned: false,
       });
     } else {
-      await updateOptionAction(user.uid, opt.id, {
+      await updateOptionAction(dataUid, opt.id, {
         close_type: 'ASSIGNED',
         is_assigned: true,
         buy_date: opt.buy_date || closeDate,
@@ -776,8 +776,8 @@ export default function OptionManager() {
   };
 
   const handleGroupSelected = async () => {
-    if (!user || selectedLegIds.length < 2) return;
-    const res = await groupOptionsStrategyAction(user.uid, selectedLegIds, strategyNameInput);
+    if (!dataUid || selectedLegIds.length < 2) return;
+    const res = await groupOptionsStrategyAction(dataUid, selectedLegIds, strategyNameInput);
     if (res.success) {
       setSelectedLegIds([]);
       if (res.groupId) {
@@ -790,8 +790,8 @@ export default function OptionManager() {
   };
 
   const handleUngroup = async (groupId: string) => {
-    if (!user || !confirm('Ungroup this multi-leg strategy into separate legs?')) return;
-    const res = await ungroupOptionsStrategyAction(user.uid, groupId);
+    if (!dataUid || !confirm('Ungroup this multi-leg strategy into separate legs?')) return;
+    const res = await ungroupOptionsStrategyAction(dataUid, groupId);
     if (res.success) {
       mutate();
     }
@@ -808,8 +808,8 @@ export default function OptionManager() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!user || !confirm('Are you sure you want to delete this option?')) return;
-    await deleteOptionAction(user.uid, id);
+    if (!dataUid || !confirm('Are you sure you want to delete this option?')) return;
+    await deleteOptionAction(dataUid, id);
     mutate();
   };
 

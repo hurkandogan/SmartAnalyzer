@@ -23,7 +23,7 @@ interface GoalTableProps {
 }
 
 export const GoalTable: FC<GoalTableProps> = ({ currentValue, selectedCurrency = 'USD' }) => {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const activeRowRef = useRef<HTMLTableRowElement>(null);
   const settingsModalRef = useRef<HTMLDialogElement>(null);
 
@@ -56,13 +56,13 @@ export const GoalTable: FC<GoalTableProps> = ({ currentValue, selectedCurrency =
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    if (!user) return;
+    if (!dataUid) return;
     loadData();
-  }, [user]);
+  }, [dataUid]);
 
   const loadData = async () => {
-    if (!user) return;
-    const data = await getGrowthWidgetAction(user.uid);
+    if (!dataUid) return;
+    const data = await getGrowthWidgetAction(dataUid);
     if (data) {
       setConfig(data);
       setEditForm({
@@ -71,7 +71,7 @@ export const GoalTable: FC<GoalTableProps> = ({ currentValue, selectedCurrency =
       });
     } else {
       // Auto-create default config for new users
-      await saveGrowthSettingsAction(user.uid, {
+      await saveGrowthSettingsAction(dataUid, {
         growthRate: 10,
         baseAmount: 1000,
       });
@@ -79,17 +79,17 @@ export const GoalTable: FC<GoalTableProps> = ({ currentValue, selectedCurrency =
   };
 
   useEffect(() => {
-    if (user) {
+    if (dataUid) {
       loadData();
     }
-  }, [user, ccy]);
+  }, [dataUid, ccy]);
 
   useEffect(() => {
-    if (!user || currentValue <= 0) return;
+    if (!dataUid || currentValue <= 0) return;
 
     const timer = setTimeout(() => {
       const runCheck = async () => {
-        const res = await checkMilestonesAction(user.uid, currentValue);
+        const res = await checkMilestonesAction(dataUid, currentValue);
         if (res?.success && res.newMilestones) {
           setConfig((prev) => ({ ...prev, milestones: res.newMilestones }));
         }
@@ -98,7 +98,7 @@ export const GoalTable: FC<GoalTableProps> = ({ currentValue, selectedCurrency =
     }, 2000);
 
     return () => clearTimeout(timer);
-  }, [user, currentValue]);
+  }, [dataUid, currentValue]);
 
   useEffect(() => {
     const rows = [];
@@ -139,10 +139,10 @@ export const GoalTable: FC<GoalTableProps> = ({ currentValue, selectedCurrency =
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!dataUid) return;
     setIsSaving(true);
 
-    const res = await saveGrowthSettingsAction(user.uid, {
+    const res = await saveGrowthSettingsAction(dataUid, {
       growthRate: parseFloat(editForm.growthRate),
       baseAmount: convert(parseFloat(editForm.baseAmount), ccy, 'USD'),
     });

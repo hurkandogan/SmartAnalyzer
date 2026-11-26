@@ -1,6 +1,40 @@
 'use server';
 
-import { adminDb } from '@/utils/firebase-admin';
+import { adminAuth, adminDb } from '@/utils/firebase-admin';
+import {
+  resolveUserFeatures,
+  UserAccessContext,
+  UserRole,
+} from '@/types/features';
+
+export async function getUserAccessContextAction(
+  idToken: string,
+): Promise<UserAccessContext | null> {
+  if (!idToken) return null;
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const uid = decoded.uid;
+    const docSnap = await adminDb.collection('users').doc(uid).get();
+    const data = docSnap.exists ? docSnap.data() : undefined;
+
+    const role: UserRole = data?.role === 'owner' ? 'owner' : 'user';
+    const isOwner = role === 'owner';
+    const rawLinked = data?.linkedDataUid;
+    const linkedDataUid =
+      !isOwner && typeof rawLinked === 'string' && rawLinked.trim().length > 0
+        ? rawLinked.trim()
+        : null;
+
+    return {
+      role,
+      linkedDataUid,
+      features: resolveUserFeatures(data?.features, isOwner),
+    };
+  } catch (error) {
+    console.error('Error getting user access context:', error);
+    return null;
+  }
+}
 
 export async function getUserPreferenceAction(uid: string, key: string): Promise<any> {
   if (!uid || !key) return null;

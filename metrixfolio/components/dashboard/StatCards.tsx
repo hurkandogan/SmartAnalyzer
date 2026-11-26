@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { FiArrowUp, FiArrowDown, FiMinus } from 'react-icons/fi';
-import { useDebts } from '@/hooks/useDebts';
 import { useAuth } from '@/context/AuthProvider';
 import {
   saveGoalAmountAction,
@@ -40,8 +39,7 @@ export const StatCards: React.FC<StatCardsProps> = ({
   const [goalAmountUsd, setGoalAmountUsd] = useState<number>(10000);
   const [localGoal, setLocalGoal] = useState<string>('');
   const [isLoaded, setIsLoaded] = useState(false);
-  const { user } = useAuth();
-  const { totalDebtUsd } = useDebts();
+  const { dataUid } = useAuth();
   const { convert } = useCurrencyConverter();
 
   const ccy = selectedCurrency;
@@ -50,7 +48,6 @@ export const StatCards: React.FC<StatCardsProps> = ({
   const cTotalInvested = totals?.total_cost?.[ccy] ?? convert(totalInvested, 'USD', ccy);
   const cTotalProfit = totals?.total_pnl?.[ccy] ?? convert(totalProfit, 'USD', ccy);
   const cPrevTotalValue = prevTotalValue !== undefined ? convert(prevTotalValue, 'USD', ccy) : undefined;
-  const cTotalDebt = convert(totalDebtUsd, 'USD', ccy);
 
   const cGoalAmount = convert(goalAmountUsd, 'USD', ccy);
 
@@ -61,11 +58,11 @@ export const StatCards: React.FC<StatCardsProps> = ({
   }, [cGoalAmount, isLoaded]);
 
   useEffect(() => {
-    if (!user || isLoaded) return;
+    if (!dataUid || isLoaded) return;
 
     const fetchGoal = async () => {
       try {
-        const goalFromDb = await getGoalAmountAction(user.uid);
+        const goalFromDb = await getGoalAmountAction(dataUid);
 
         if (goalFromDb != null && goalFromDb > 0) {
           setGoalAmountUsd(goalFromDb);
@@ -74,7 +71,7 @@ export const StatCards: React.FC<StatCardsProps> = ({
             GOAL_MILESTONES.find((g) => g > totalValue) ||
             GOAL_MILESTONES[GOAL_MILESTONES.length - 1];
           setGoalAmountUsd(nextGoal);
-          await saveGoalAmountAction(user.uid, nextGoal);
+          await saveGoalAmountAction(dataUid, nextGoal);
         }
         setIsLoaded(true);
       } catch (error) {
@@ -83,15 +80,15 @@ export const StatCards: React.FC<StatCardsProps> = ({
     };
 
     fetchGoal();
-  }, [user, totalValue, isLoaded]);
+  }, [dataUid, totalValue, isLoaded]);
 
   const handleBlur = async () => {
     const val = Number(localGoal);
-    if (!user || val <= 0) return;
+    if (!dataUid || val <= 0) return;
     try {
       const valUsd = convert(val, ccy, 'USD');
       setGoalAmountUsd(valUsd);
-      await saveGoalAmountAction(user.uid, valUsd);
+      await saveGoalAmountAction(dataUid, valUsd);
     } catch (error) {
       console.error('Error saving goal amount:', error);
     }

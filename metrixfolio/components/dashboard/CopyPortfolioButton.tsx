@@ -10,12 +10,12 @@ import { getIBKRSummaryAction } from '@/actions/ibkr';
 
 export const CopyPortfolioButton = () => {
   const currentPathName = usePathname();
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const { portfolio, assets, isLoading } = usePortfolio();
   const [copied, setCopied] = useState(false);
 
   const { data: ibkrSummary } = useSWR(
-    user ? ['ibkr-summary', user.uid] : null,
+    dataUid ? ['ibkr-summary', dataUid] : null,
     ([, userId]) => getIBKRSummaryAction(userId),
     { refreshInterval: 60000 }
   );
@@ -36,9 +36,9 @@ export const CopyPortfolioButton = () => {
 
     // Ensure we have the latest IBKR broker summary
     let currentSummary = ibkrSummary;
-    if (!currentSummary && user) {
+    if (!currentSummary && dataUid) {
       try {
-        currentSummary = await getIBKRSummaryAction(user.uid);
+        currentSummary = await getIBKRSummaryAction(dataUid);
       } catch (e) {
         console.warn('Failed to fetch IBKR summary on copy:', e);
       }

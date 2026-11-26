@@ -12,7 +12,7 @@ interface Props {
 }
 
 export default function AddManualAssetModal({ categories, onSuccess }: Props) {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const modalRef = useRef<HTMLDialogElement>(null);
   const [loading, setLoading] = useState(false);
 
@@ -32,10 +32,10 @@ export default function AddManualAssetModal({ categories, onSuccess }: Props) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!dataUid) return;
     setLoading(true);
 
-    const res = await addManualPositionAction(user.uid, {
+    const res = await addManualPositionAction(dataUid, {
       symbol: isCash ? form.currency : form.symbol,
       name: isCash ? `Cash (${form.currency})` : form.name,
       amount: parseFloat(form.amount),

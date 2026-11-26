@@ -5,16 +5,16 @@ import { useAuth } from '@/context/AuthProvider';
 import { getUserProfileInfoAction } from '@/actions/user';
 
 export const SyncStatusIndicator = () => {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [statusColor, setStatusColor] = useState<'success' | 'warning' | 'error'>('warning');
 
   useEffect(() => {
-    if (!user) return;
+    if (!dataUid) return;
     
     const fetchStatus = async () => {
       try {
-        const profile = await getUserProfileInfoAction(user.uid);
+        const profile = await getUserProfileInfoAction(dataUid);
         if (profile?.last_updated) {
           const updateDate = new Date(profile.last_updated);
           const now = new Date();
@@ -51,7 +51,7 @@ export const SyncStatusIndicator = () => {
     // Re-fetch every minute
     const interval = setInterval(fetchStatus, 60000);
     return () => clearInterval(interval);
-  }, [user]);
+  }, [dataUid]);
 
   if (!lastUpdated) {
     return (

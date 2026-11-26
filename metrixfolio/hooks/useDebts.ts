@@ -6,10 +6,11 @@ import { CurrencyConverter } from '@/utils/currency-math';
 import { Debt } from '@/types/debt';
 
 export function useDebts() {
-  const { user } = useAuth();
+  const { dataUid, hasFeature } = useAuth();
+  const canViewDebts = hasFeature('debts');
 
   const { data, error, isLoading, mutate } = useSWR(
-    user ? ['debts-data', user.uid] : null,
+    dataUid && canViewDebts ? ['debts-data', dataUid] : null,
     async ([_, userId]) => {
       const [debts, rates] = await Promise.all([
         getDebtsAction(userId),

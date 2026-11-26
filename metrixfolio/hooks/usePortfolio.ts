@@ -45,7 +45,7 @@ export interface PortfolioSummary {
 }
 
 export function usePortfolio() {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
 
   const {
     data: rawData,
@@ -53,7 +53,7 @@ export function usePortfolio() {
     isLoading,
     mutate,
   } = useSWR(
-    user ? ['portfolio-data', user.uid] : null,
+    dataUid ? ['portfolio-data', dataUid] : null,
     async ([_, userId]) => {
       const [backendSummary, categories, assets, transactions, history] = await Promise.all([
         getPortfolioSummaryAction(userId),

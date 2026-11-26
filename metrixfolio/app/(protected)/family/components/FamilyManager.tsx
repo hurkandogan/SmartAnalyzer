@@ -20,7 +20,7 @@ import { FamilyMember, FamilyTransaction, FamilyAssetSummary, FamilyDeposit } fr
 import { useCurrencyConverter } from '@/hooks/useCurrencyConverter';
 
 export default function FamilyManager() {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const [members, setMembers] = useState<FamilyMember[]>([]);
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [transactions, setTransactions] = useState<FamilyTransaction[]>([]);
@@ -62,34 +62,34 @@ export default function FamilyManager() {
   });
 
   useEffect(() => {
-    if (user) {
+    if (dataUid) {
       loadMembers();
       loadAvailableAssets();
     }
-  }, [user]);
+  }, [dataUid]);
 
   const loadAvailableAssets = async () => {
-    if (!user) return;
-    const assetsData = await getAssetsAction(user.uid);
+    if (!dataUid) return;
+    const assetsData = await getAssetsAction(dataUid);
     setAvailableAssets(assetsData);
   };
 
   useEffect(() => {
-    if (user && selectedMember) {
+    if (dataUid && selectedMember) {
       loadTransactions(selectedMember.id);
       loadDeposits(selectedMember.id);
     }
-  }, [user, selectedMember]);
+  }, [dataUid, selectedMember]);
 
   const loadDeposits = async (memberId: string) => {
-    if (!user) return;
-    const depData = await getFamilyDepositsAction(user.uid, memberId);
+    if (!dataUid) return;
+    const depData = await getFamilyDepositsAction(dataUid, memberId);
     setDeposits(depData);
   };
 
   const loadMembers = async () => {
-    if (!user) return;
-    const data = await getFamilyMembersAction(user.uid);
+    if (!dataUid) return;
+    const data = await getFamilyMembersAction(dataUid);
     setMembers(data);
     if (data.length > 0 && !selectedMember) {
       setSelectedMember(data[0]);
@@ -98,13 +98,13 @@ export default function FamilyManager() {
   };
 
   const loadTransactions = async (memberId: string) => {
-    if (!user) return;
+    if (!dataUid) return;
     setLoading(true);
-    const txData = await getMemberTransactionsAction(user.uid, memberId);
+    const txData = await getMemberTransactionsAction(dataUid, memberId);
     setTransactions(txData);
     
     // Process summaries
-    const assetsData = await getAssetsAction(user.uid);
+    const assetsData = await getAssetsAction(dataUid);
     const pricesMap: Record<string, number> = {};
     assetsData.forEach(a => pricesMap[a.symbol] = a.current_price);
 
@@ -152,9 +152,9 @@ export default function FamilyManager() {
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !newMemberName.trim()) return;
+    if (!dataUid || !newMemberName.trim()) return;
 
-    const res = await addFamilyMemberAction(user.uid, newMemberName);
+    const res = await addFamilyMemberAction(dataUid, newMemberName);
     if (res.success) {
       setNewMemberName('');
       newMemberModal.current?.close();
@@ -165,8 +165,8 @@ export default function FamilyManager() {
   };
 
   const handleDeleteMember = async (memberId: string) => {
-    if (!user || !confirm('Are you sure you want to delete this profile and ALL its transactions?')) return;
-    const res = await deleteFamilyMemberAction(user.uid, memberId);
+    if (!dataUid || !confirm('Are you sure you want to delete this profile and ALL its transactions?')) return;
+    const res = await deleteFamilyMemberAction(dataUid, memberId);
     if (res.success) {
       if (selectedMember?.id === memberId) setSelectedMember(null);
       await loadMembers();
@@ -175,7 +175,7 @@ export default function FamilyManager() {
 
   const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !selectedMember) return;
+    if (!dataUid || !selectedMember) return;
 
     const amt = parseFloat(txForm.amount) || 0;
     const total = parseFloat(txForm.totalPaid) || 0;
@@ -197,9 +197,9 @@ export default function FamilyManager() {
 
     let res;
     if (editingTxId) {
-      res = await updateMemberTransactionAction(user.uid, selectedMember.id, editingTxId, payload);
+      res = await updateMemberTransactionAction(dataUid, selectedMember.id, editingTxId, payload);
     } else {
-      res = await addMemberTransactionAction(user.uid, selectedMember.id, payload);
+      res = await addMemberTransactionAction(dataUid, selectedMember.id, payload);
     }
 
     if (res.success) {
@@ -211,8 +211,8 @@ export default function FamilyManager() {
   };
 
   const handleDeleteTransaction = async (txId: string) => {
-    if (!user || !selectedMember || !confirm('Delete transaction?')) return;
-    const res = await deleteMemberTransactionAction(user.uid, selectedMember.id, txId);
+    if (!dataUid || !selectedMember || !confirm('Delete transaction?')) return;
+    const res = await deleteMemberTransactionAction(dataUid, selectedMember.id, txId);
     if (res.success) {
       await loadTransactions(selectedMember.id);
     }
@@ -220,7 +220,7 @@ export default function FamilyManager() {
 
   const handleAddDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !selectedMember) return;
+    if (!dataUid || !selectedMember) return;
     const amt = parseFloat(depositForm.amount);
     if (!amt || amt <= 0) {
       alert('Lütfen geçerli bir tutar girin.');
@@ -228,7 +228,7 @@ export default function FamilyManager() {
     }
 
     setDepositSubmitting(true);
-    const res = await addFamilyDepositAction(user.uid, selectedMember.id, {
+    const res = await addFamilyDepositAction(dataUid, selectedMember.id, {
       amount: amt,
       currency: depositForm.currency,
       date: depositForm.date,
@@ -250,8 +250,8 @@ export default function FamilyManager() {
   };
 
   const handleDeleteDeposit = async (depositId: string) => {
-    if (!user || !selectedMember || !confirm('Bu yatırılan para kaydını silmek istediğinize emin misiniz?')) return;
-    const res = await deleteFamilyDepositAction(user.uid, selectedMember.id, depositId);
+    if (!dataUid || !selectedMember || !confirm('Bu yatırılan para kaydını silmek istediğinize emin misiniz?')) return;
+    const res = await deleteFamilyDepositAction(dataUid, selectedMember.id, depositId);
     if (res.success) {
       await loadDeposits(selectedMember.id);
     } else {

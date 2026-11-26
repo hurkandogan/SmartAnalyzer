@@ -13,11 +13,11 @@ interface AccountSummaryWidgetProps {
 export const AccountSummaryWidget: React.FC<AccountSummaryWidgetProps> = ({
   selectedCurrency = 'USD'
 }) => {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const { convert } = useCurrencyConverter();
 
   const { data: summary, isLoading } = useSWR(
-    user ? ['ibkr-summary', user.uid] : null,
+    dataUid ? ['ibkr-summary', dataUid] : null,
     ([, userId]) => getIBKRSummaryAction(userId),
     { refreshInterval: 60000 }
   );

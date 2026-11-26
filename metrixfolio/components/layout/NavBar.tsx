@@ -1,8 +1,10 @@
 'use client';
 import { useTheme } from '@/context/ThemeProvider';
+import { useAuth } from '@/context/AuthProvider';
+import { FEATURE_DEFINITIONS } from '@/types/features';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { signOut } from 'firebase/auth';
 import { auth } from '@/utils/firebase';
 import { FiMoon, FiSun, FiLogOut, FiMenu, FiActivity } from 'react-icons/fi';
@@ -11,6 +13,7 @@ import { CopyPortfolioButton } from '@/components/dashboard/CopyPortfolioButton'
 
 export const NavBar = () => {
   const { theme, toggleTheme } = useTheme();
+  const { isOwner, hasFeature } = useAuth();
   const currentPathName = usePathname();
   const logoutModalRef = useRef<HTMLDialogElement>(null);
 
@@ -33,16 +36,23 @@ export const NavBar = () => {
     }
   };
 
-  const links = [
-    { href: '/', label: 'Dashboard' },
-    { href: '/positions', label: 'Positions' },
-    { href: '/transactions', label: 'Transactions' },
-    { href: '/options', label: 'Options' },
-    { href: '/analysis', label: 'Analysis' },
-    { href: '/debts', label: 'Debts' },
-    { href: '/family', label: 'Family' },
-    { href: '/settings', label: 'Settings' },
-  ];
+  const links = useMemo(() => {
+    const items: { href: string; label: string }[] = [
+      { href: '/', label: 'Dashboard' },
+    ];
+
+    for (const feature of FEATURE_DEFINITIONS) {
+      if (hasFeature(feature.key)) {
+        items.push({ href: feature.href, label: feature.label });
+      }
+    }
+
+    if (isOwner) {
+      items.push({ href: '/settings', label: 'Settings' });
+    }
+
+    return items;
+  }, [hasFeature, isOwner]);
 
   return (
     <>

@@ -136,7 +136,7 @@ export default function AnalysisView({
   initialDropped = [],
   initialMarketStatus = null,
 }: AnalysisViewProps) {
-  const { user } = useAuth();
+  const { user, dataUid } = useAuth();
 
   // Local state of assets so notes update optimistically
   const [assets, setAssets] = useState<any[]>(initialAssets);
@@ -228,10 +228,10 @@ export default function AnalysisView({
   useEffect(() => {
     let active = true;
     async function loadUserAnalysisData() {
-      if (!user?.uid) return;
+      if (!dataUid) return;
       setLoadingUserData(true);
       try {
-        const res = await getUserAnalysisDataAction(user.uid);
+        const res = await getUserAnalysisDataAction(dataUid);
         if (active) {
           setTotalPortfolioUsd(res.totalPortfolioUsd);
           setRiskLimitPct(res.riskLimitPct);
@@ -245,7 +245,7 @@ export default function AnalysisView({
     return () => {
       active = false;
     };
-  }, [user?.uid]);
+  }, [dataUid]);
 
   const userDisplayName = useMemo(() => {
     if (!user) return 'Trader';
@@ -350,10 +350,10 @@ export default function AnalysisView({
   const handleRiskLimitChange = async (newPct: number) => {
     const clamped = Math.min(10, Math.max(1, Math.round(newPct)));
     setRiskLimitPct(clamped);
-    if (!user?.uid) return;
+    if (!dataUid) return;
     setSavingRisk(true);
     try {
-      await saveUserRiskLimitAction(user.uid, clamped);
+      await saveUserRiskLimitAction(dataUid, clamped);
     } finally {
       setSavingRisk(false);
     }
@@ -681,10 +681,10 @@ export default function AnalysisView({
 
   const handleSubmitNewPosition = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.uid || !openTradeModalAsset) return;
+    if (!dataUid || !openTradeModalAsset) return;
     setSubmittingTrade(true);
     try {
-      const res = await openAnalysisPositionAction(user.uid, {
+      const res = await openAnalysisPositionAction(dataUid, {
         symbol: openTradeModalAsset.symbol,
         entryPrice: Number(tradeEntryPrice),
         shares: Number(tradeShares),
@@ -701,10 +701,10 @@ export default function AnalysisView({
   };
 
   const handleSaveStopUpdate = async (positionId: string, newStopVal?: number) => {
-    if (!user?.uid) return;
+    if (!dataUid) return;
     const val = newStopVal !== undefined ? newStopVal : Number(editingStopValue);
     if (isNaN(val) || val < 0) return;
-    const res = await updatePositionStopAction(user.uid, { positionId, newStopPrice: val });
+    const res = await updatePositionStopAction(dataUid, { positionId, newStopPrice: val });
     if (res.success && res.position) {
       setPositions((prev) => prev.map((p) => (p.id === positionId ? res.position! : p)));
       setEditingStopPosId(null);
@@ -713,10 +713,10 @@ export default function AnalysisView({
 
   const handleSubmitPartialSell = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.uid || !partialSellPos) return;
+    if (!dataUid || !partialSellPos) return;
     setSubmittingTrade(true);
     try {
-      const res = await recordPartialSellAction(user.uid, {
+      const res = await recordPartialSellAction(dataUid, {
         positionId: partialSellPos.id,
         sharesToSell: Number(sellSharesInput),
         sellPrice: Number(sellPriceInput),
@@ -733,10 +733,10 @@ export default function AnalysisView({
 
   const handleSubmitStopHit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.uid || !stopHitPos) return;
+    if (!dataUid || !stopHitPos) return;
     setSubmittingTrade(true);
     try {
-      const res = await triggerStopHitAction(user.uid, {
+      const res = await triggerStopHitAction(dataUid, {
         positionId: stopHitPos.id,
         stopExecPrice: Number(stopHitPriceInput),
       });
@@ -750,8 +750,8 @@ export default function AnalysisView({
   };
 
   const handleDeletePosition = async (positionId: string) => {
-    if (!user?.uid) return;
-    const res = await deleteAnalysisPositionAction(user.uid, positionId);
+    if (!dataUid) return;
+    const res = await deleteAnalysisPositionAction(dataUid, positionId);
     if (res.success) {
       setPositions((prev) => prev.filter((p) => p.id !== positionId));
     }

@@ -102,7 +102,7 @@ export const CategoryCards: FC<CategoryCardsProps> = ({
   onAllocationModeChange,
   onRefreshPortfolio,
 }) => {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const [internalMode, setInternalMode] = useState<'classic' | 'guardrails'>('classic');
   const [guardrailConfig, setGuardrailConfig] = useState<GuardrailConfig>(DEFAULT_GUARDRAILS);
   const [showGuardrailSettings, setShowGuardrailSettings] = useState(false);
@@ -136,8 +136,8 @@ export const CategoryCards: FC<CategoryCardsProps> = ({
       // ignore localStorage errors
     }
 
-    if (user?.uid) {
-      getUserPreferenceAction(user.uid, 'preferredAllocationSystemMode').then((val) => {
+    if (dataUid) {
+      getUserPreferenceAction(dataUid, 'preferredAllocationSystemMode').then((val) => {
         if (val === 'classic' || val === 'guardrails') {
           setInternalMode(val);
           onAllocationModeChange?.(val);
@@ -146,7 +146,7 @@ export const CategoryCards: FC<CategoryCardsProps> = ({
           } catch {}
         }
       });
-      getUserPreferenceAction(user.uid, 'guardrailConfig').then((val) => {
+      getUserPreferenceAction(dataUid, 'guardrailConfig').then((val) => {
         if (val && typeof val === 'object') {
           setGuardrailConfig((prev) => ({ ...prev, ...val }));
           try {
@@ -155,7 +155,7 @@ export const CategoryCards: FC<CategoryCardsProps> = ({
         }
       });
     }
-  }, [user?.uid]);
+  }, [dataUid]);
 
   const handleSwitchMode = async (mode: 'classic' | 'guardrails') => {
     setInternalMode(mode);
@@ -163,8 +163,8 @@ export const CategoryCards: FC<CategoryCardsProps> = ({
     try {
       localStorage.setItem('metrixfolio_allocation_system_mode', mode);
     } catch {}
-    if (user?.uid) {
-      await saveUserPreferenceAction(user.uid, 'preferredAllocationSystemMode', mode);
+    if (dataUid) {
+      await saveUserPreferenceAction(dataUid, 'preferredAllocationSystemMode', mode);
     }
   };
 
@@ -173,8 +173,8 @@ export const CategoryCards: FC<CategoryCardsProps> = ({
     try {
       localStorage.setItem('metrixfolio_guardrail_config', JSON.stringify(nextConfig));
     } catch {}
-    if (user?.uid) {
-      await saveUserPreferenceAction(user.uid, 'guardrailConfig', nextConfig);
+    if (dataUid) {
+      await saveUserPreferenceAction(dataUid, 'guardrailConfig', nextConfig);
     }
   };
 
@@ -183,11 +183,11 @@ export const CategoryCards: FC<CategoryCardsProps> = ({
     symbol: string,
     nextBucket: 'core' | 'satellite',
   ) => {
-    if (!user?.uid || updatingSymbol) return;
+    if (!dataUid || updatingSymbol) return;
     setUpdatingSymbol(symbol);
     setBucketOverrides((prev) => ({ ...prev, [assetId]: nextBucket }));
     try {
-      await updateAssetBucketAction(user.uid, assetId, symbol, nextBucket);
+      await updateAssetBucketAction(dataUid, assetId, symbol, nextBucket);
       onRefreshPortfolio?.();
     } finally {
       setUpdatingSymbol(null);
@@ -604,9 +604,9 @@ export const CategoryCards: FC<CategoryCardsProps> = ({
                       className="btn btn-primary btn-sm"
                       disabled={isSaving || editingTarget === selectedCategory.target_percentage}
                       onClick={async () => {
-                        if (user) {
+                        if (dataUid) {
                           setIsSaving(true);
-                          await updateCategoryTargetAction(user.uid, selectedCategory.id, editingTarget);
+                          await updateCategoryTargetAction(dataUid, selectedCategory.id, editingTarget);
                           selectedCategory.target_percentage = editingTarget;
                           setIsSaving(false);
                           modalRef.current?.close();

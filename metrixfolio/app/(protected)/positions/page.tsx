@@ -53,7 +53,7 @@ const calculateDTE = (expiryStr: string) => {
 };
 
 export default function PositionsPage() {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const [currentTab, setCurrentTab] = useState<'OPEN' | 'CLOSED'>('OPEN');
   const [selectedCurrency, setSelectedCurrency] = useState<'USD' | 'EUR' | 'TRY'>('USD');
 
@@ -90,7 +90,7 @@ export default function PositionsPage() {
   });
 
   const { data, mutate, isLoading } = useSWR(
-    user ? ['positions-data', user.uid] : null,
+    dataUid ? ['positions-data', dataUid] : null,
     async ([_, uid]) => {
       let [assetsData, closedData, categoriesData, ratesData] = await Promise.all([
         getAssetsAction(uid),
@@ -150,18 +150,18 @@ export default function PositionsPage() {
 
   const handleSaveEdit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!user || !selectedAsset) return;
+    if (!dataUid || !selectedAsset) return;
 
     const isClosed = (selectedAsset as ClosedAsset).close_date !== undefined;
 
     const res = isClosed
-      ? await updateClosedAssetAction(user.uid, selectedAsset.id, {
+      ? await updateClosedAssetAction(dataUid, selectedAsset.id, {
           amount: parseFloat(editForm.amount),
           avg_cost: parseFloat(editForm.avg_cost),
           close_price: parseFloat(editForm.close_price),
           currency: editForm.currency,
         })
-      : await updateAssetAction(user.uid, selectedAsset.id, {
+      : await updateAssetAction(dataUid, selectedAsset.id, {
           symbol: editForm.symbol,
           name: editForm.name,
           amount: parseFloat(editForm.amount),
@@ -189,10 +189,10 @@ export default function PositionsPage() {
 
   const handleClosePosition = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !selectedAsset) return;
+    if (!dataUid || !selectedAsset) return;
 
     const res = await closeAssetAction(
-      user.uid,
+      dataUid,
       selectedAsset.id,
       parseFloat(closeFormData.price),
     );
@@ -205,10 +205,10 @@ export default function PositionsPage() {
   };
 
   const handleDeleteAsset = async (assetId: string) => {
-    if (!user || !confirm('Are you sure you want to delete this position?'))
+    if (!dataUid || !confirm('Are you sure you want to delete this position?'))
       return;
 
-    const res = await deleteAssetAction(user.uid, assetId);
+    const res = await deleteAssetAction(dataUid, assetId);
     if (res.success) {
       await mutate();
     } else {
@@ -218,12 +218,12 @@ export default function PositionsPage() {
 
   const handleDeleteClosedAsset = async (assetId: string) => {
     if (
-      !user ||
+      !dataUid ||
       !confirm('Are you sure you want to delete this historical trade?')
     )
       return;
 
-    const res = await deleteClosedAssetAction(user.uid, assetId);
+    const res = await deleteClosedAssetAction(dataUid, assetId);
     if (res.success) {
       await mutate();
     } else {

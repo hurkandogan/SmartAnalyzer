@@ -27,7 +27,7 @@ const usdFormatter = new Intl.NumberFormat('en-US', {
 });
 
 export default function TransactionManager() {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const modalRef = useRef<HTMLDialogElement>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -43,7 +43,7 @@ export default function TransactionManager() {
     data: transactions = [],
     mutate,
     isLoading,
-  } = useSWR(user ? ['transactions', user.uid] : null, ([, uid]) =>
+  } = useSWR(dataUid ? ['transactions', dataUid] : null, ([, uid]) =>
     getTransactionsAction(uid),
   );
 
@@ -80,10 +80,10 @@ export default function TransactionManager() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!dataUid) return;
     setIsSubmitting(true);
 
-    const res = await addTransactionAction(user.uid, {
+    const res = await addTransactionAction(dataUid, {
       ...formData,
       amount: Number(formData.amount),
     });
@@ -99,8 +99,8 @@ export default function TransactionManager() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!user || !confirm('Delete transaction?')) return;
-    await deleteTransactionAction(user.uid, id);
+    if (!dataUid || !confirm('Delete transaction?')) return;
+    await deleteTransactionAction(dataUid, id);
     mutate();
   };
 

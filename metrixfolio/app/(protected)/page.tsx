@@ -17,7 +17,7 @@ import { HeatmapTabs } from '@/components/dashboard/HeatmapTabs';
 import { AccountSummaryWidget } from '@/components/dashboard/AccountSummaryWidget';
 
 export default function Dashboard() {
-  const { user } = useAuth();
+  const { user, dataUid } = useAuth();
   const [dashboardCurrency, setDashboardCurrency] = useState<string>('USD');
   const [allocationMode, setAllocationMode] = useState<'classic' | 'guardrails'>('classic');
 
@@ -32,13 +32,15 @@ export default function Dashboard() {
       getUserPreferenceAction(user.uid, 'preferredDashboardCurrency').then((val) => {
         if (val) setDashboardCurrency(val);
       });
-      getUserPreferenceAction(user.uid, 'preferredAllocationSystemMode').then((val) => {
+    }
+    if (dataUid) {
+      getUserPreferenceAction(dataUid, 'preferredAllocationSystemMode').then((val) => {
         if (val === 'classic' || val === 'guardrails') {
           setAllocationMode(val);
         }
       });
     }
-  }, [user]);
+  }, [user, dataUid]);
 
   const handleCurrencyChange = async (currency: string) => {
     setDashboardCurrency(currency);

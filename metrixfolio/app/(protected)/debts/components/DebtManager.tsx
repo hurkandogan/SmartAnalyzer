@@ -14,7 +14,7 @@ const usdFormatter = new Intl.NumberFormat('en-US', {
 });
 
 export default function DebtManager() {
-  const { user } = useAuth();
+  const { dataUid } = useAuth();
   const modalRef = useRef<HTMLDialogElement>(null);
   
   const { debts, totalDebtUsd, isLoading, mutate } = useDebts();
@@ -59,18 +59,18 @@ export default function DebtManager() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!dataUid) return;
     setIsSubmitting(true);
 
     let res;
     if (editingId) {
-      res = await updateDebtAction(user.uid, editingId, {
+      res = await updateDebtAction(dataUid, editingId, {
         name: formData.name,
         amount: Number(formData.amount),
         currency: formData.currency,
       });
     } else {
-      res = await addDebtAction(user.uid, {
+      res = await addDebtAction(dataUid, {
         name: formData.name,
         amount: Number(formData.amount),
         currency: formData.currency,
@@ -87,8 +87,8 @@ export default function DebtManager() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!user || !confirm('Are you sure you want to delete this debt?')) return;
-    await deleteDebtAction(user.uid, id);
+    if (!dataUid || !confirm('Are you sure you want to delete this debt?')) return;
+    await deleteDebtAction(dataUid, id);
     mutate();
   };
 
