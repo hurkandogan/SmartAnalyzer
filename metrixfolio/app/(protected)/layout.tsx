@@ -9,13 +9,14 @@ import { MarketBar } from '@/components/layout/MarketBar';
 import MacroWarning from '@/components/layout/MacroWarning';
 import { getFeatureByPath } from '@/types/features';
 import { redirect, usePathname, useRouter } from 'next/navigation';
+import { FiEye, FiX } from 'react-icons/fi';
 
 export default function ProtectedLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const { user, loading, isOwner, hasFeature } = useAuth();
+  const { user, loading, isOwner, hasFeature, previewUser, stopPreview } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   useIBKRSync(); // triggers daily auto-sync if IBKR is configured
@@ -46,9 +47,34 @@ export default function ProtectedLayout({
     return null;
   }
 
+  const handleExitPreview = () => {
+    stopPreview();
+    router.push('/settings');
+  };
+
   return (
     <>
       <div className="flex min-h-screen flex-col">
+        {previewUser && (
+          <div className="bg-warning text-warning-content px-4 py-2 text-xs sm:text-sm font-medium flex flex-wrap items-center justify-between gap-2 sticky top-0 z-[60] shadow-md">
+            <div className="flex items-center gap-2">
+              <FiEye className="h-4 w-4 shrink-0" />
+              <span>
+                Previewing as <strong>{previewUser.displayName}</strong>{' '}
+                <span className="opacity-80">({previewUser.email})</span>
+                {previewUser.linkedDataUid ? ' · Shared Workspace' : ' · Own Data'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleExitPreview}
+              className="btn btn-xs btn-neutral gap-1"
+            >
+              <FiX className="h-3.5 w-3.5" />
+              Exit Preview
+            </button>
+          </div>
+        )}
         <NavBar />
         <MarketBar />
         <MacroWarning />

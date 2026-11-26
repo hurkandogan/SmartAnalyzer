@@ -6,7 +6,8 @@ export type FeatureKey =
   | 'options'
   | 'analysis'
   | 'debts'
-  | 'family';
+  | 'family'
+  | 'budget';
 
 export interface FeatureDefinition {
   key: FeatureKey;
@@ -50,6 +51,13 @@ export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
     label: 'Debts',
     href: '/debts',
     description: 'Debt & liability tracking',
+    defaultEnabled: false,
+  },
+  {
+    key: 'budget',
+    label: 'Budget',
+    href: '/budget',
+    description: 'Monthly income, expenses, recurring bills & savings tracker',
     defaultEnabled: false,
   },
   {
@@ -100,9 +108,33 @@ export interface ManagedUserAccess {
   uid: string;
   email: string;
   displayName: string;
+  firstName: string;
+  lastName: string;
   role: UserRole;
+  disabled: boolean;
   linkedDataUid: string | null;
   features: Record<FeatureKey, boolean>;
   lastSignInTime?: string;
   createdAt?: string;
+}
+
+export interface SystemHealthItem {
+  id: string;
+  label: string;
+  description: string;
+  lastUpdated: string | null;
+  status: 'healthy' | 'stale' | 'error' | 'unknown';
+  detail?: string;
+}
+
+export interface WorkspaceBackupResult {
+  success: boolean;
+  filename?: string;
+  json?: string;
+  stats?: {
+    collections: Record<string, number>;
+    totalDocuments: number;
+    exportedAt: string;
+  };
+  error?: string;
 }

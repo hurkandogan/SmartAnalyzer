@@ -12,6 +12,7 @@ import {
 import { getUserAccessContextAction } from '@/actions/user';
 import {
   FeatureKey,
+  ManagedUserAccess,
   resolveUserFeatures,
   UserRole,
 } from '@/types/features';
@@ -21,9 +22,13 @@ interface AuthContextType {
   dataUid: string | null;
   role: UserRole;
   isOwner: boolean;
+  isRealOwner: boolean;
   isLinkedAccount: boolean;
   features: Record<FeatureKey, boolean>;
   hasFeature: (key: FeatureKey) => boolean;
+  previewUser: ManagedUserAccess | null;
+  startPreview: (target: ManagedUserAccess) => void;
+  stopPreview: () => void;
   loading: boolean;
   refreshAccess: () => Promise<void>;
 }
@@ -37,6 +42,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [role, setRole] = useState<UserRole>('user');
   const [linkedDataUid, setLinkedDataUid] = useState<string | null>(null);
   const [features, setFeatures] = useState<Record<FeatureKey, boolean>>(DEFAULT_FEATURES);
+  const [previewUser, setPreviewUser] = useState<ManagedUserAccess | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
   const loadAccessContext = useCallback(async (firebaseUser: User | null) => {
@@ -44,6 +50,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setRole('user');
       setLinkedDataUid(null);
       setFeatures(DEFAULT_FEATURES);
+      setPreviewUser(null);
       return;
     }
 
@@ -54,16 +61,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setRole(access.role);
         setLinkedDataUid(access.linkedDataUid);
         setFeatures(access.features);
+        if (access.role !== 'owner') {
+          setPreviewUser(null);
+        }
       } else {
         setRole('user');
         setLinkedDataUid(null);
         setFeatures(DEFAULT_FEATURES);
+        setPreviewUser(null);
       }
     } catch (error) {
       console.error('Failed to load user access context:', error);
       setRole('user');
       setLinkedDataUid(null);
       setFeatures(DEFAULT_FEATURES);
+      setPreviewUser(null);
     }
   }, []);
 
@@ -90,16 +102,41 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     await loadAccessContext(user);
   }, [loadAccessContext, user]);
 
-  const isOwner = role === 'owner';
-  const dataUid = user ? linkedDataUid || user.uid : null;
-  const isLinkedAccount = Boolean(user && linkedDataUid && linkedDataUid !== user.uid);
+  const isRealOwner = role === 'owner';
+
+  const startPreview = useCallback(
+    (target: ManagedUserAccess) => {
+      if (!isRealOwner || target.role === 'owner') return;
+      setPreviewUser(target);
+    },
+    [isRealOwner],
+  );
+
+  const stopPreview = useCallback(() => {
+    setPreviewUser(null);
+  }, []);
+
+  const activePreview = isRealOwner ? previewUser : null;
+  const isOwner = activePreview ? false : isRealOwner;
+  const effectiveFeatures = activePreview ? activePreview.features : features;
+  const dataUid = user
+    ? activePreview
+      ? activePreview.linkedDataUid || activePreview.uid
+      : linkedDataUid || user.uid
+    : null;
+  const isLinkedAccount = Boolean(
+    user &&
+      (activePreview
+        ? activePreview.linkedDataUid && activePreview.linkedDataUid !== activePreview.uid
+        : linkedDataUid && linkedDataUid !== user.uid),
+  );
 
   const hasFeature = useCallback(
     (key: FeatureKey) => {
       if (isOwner) return true;
-      return Boolean(features[key]);
+      return Boolean(effectiveFeatures[key]);
     },
-    [isOwner, features],
+    [isOwner, effectiveFeatures],
   );
 
   if (loading) {
@@ -115,11 +152,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       value={{
         user,
         dataUid,
-        role,
+        role: activePreview ? activePreview.role : role,
         isOwner,
+        isRealOwner,
         isLinkedAccount,
-        features,
+        features: effectiveFeatures,
         hasFeature,
+        previewUser: activePreview,
+        startPreview,
+        stopPreview,
         loading,
         refreshAccess,
       }}

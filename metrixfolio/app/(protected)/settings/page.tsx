@@ -2,6 +2,7 @@
 
 import { useAuth } from '@/context/AuthProvider';
 import UserAccessManager from './components/UserAccessManager';
+import SystemToolsPanel from './components/SystemToolsPanel';
 
 export default function SettingsPage() {
   const { isOwner } = useAuth();
@@ -20,11 +21,13 @@ export default function SettingsPage() {
         <div className="mb-4">
           <h2 className="text-xl font-bold">User Access &amp; Data Sharing</h2>
           <p className="text-base-content/60 text-sm">
-            Control which features each user can see and whether they view their own isolated data or share another user&apos;s workspace data.
+            Create and manage users, control which features each user can see, preview their view, or link them to a shared workspace.
           </p>
         </div>
         <UserAccessManager />
       </div>
+
+      <SystemToolsPanel />
     </div>
   );
 }
