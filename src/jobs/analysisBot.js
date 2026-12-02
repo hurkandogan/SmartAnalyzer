@@ -396,7 +396,7 @@ export async function syncAnalysisToFirebase() {
 
     // 3. Cluster Qullamaggie waves per symbol (10 business days cooldown)
     const WAVE_COOLDOWN_DAYS = 10;
-    const PAUSE_GRACE_DAYS = 5; // 5 business days before dropping
+    const PAUSE_GRACE_DAYS = 3; // 3 business days before dropping (76.2% of recoveries happen within 3d)
     const DROPPED_RETENTION_CALENDAR_DAYS = 14; // keep in dropped list for 14 calendar days
 
     const clusterWaves = (signalRows) => {
@@ -503,6 +503,26 @@ export async function syncAnalysisToFirebase() {
       const perf = performanceMap.get(sym) || { d1: null, w1: null, m1: null, latest_price: null };
       const univSector = universeSectorMap.get(sym) || null;
 
+      const latestClose = perf.latest_price ?? null;
+      const techEma10 = Number(data.technicals?.ema_10) || 0;
+      const techEma20 = Number(data.technicals?.ema_20) || 0;
+      const techSma50 = Number(data.technicals?.sma_50) || 0;
+
+      // Hard Invalidation (Anında Eleme): Trend/MA yapısı bozulduysa 3 gün grace beklemeden düşür
+      const isQullaTrendBroken = Boolean(
+        latestClose &&
+          ((techSma50 > 0 && latestClose < techSma50) ||
+            (techEma20 > 0 && latestClose < techEma20 * 0.97) ||
+            (techEma10 > 0 && techEma20 > 0 && techEma10 < techEma20 * 0.985))
+      );
+
+      const isEarlySurfTrendBroken = Boolean(
+        latestClose &&
+          ((techSma50 > 0 && latestClose < techSma50 * 0.98) ||
+            (techEma20 > 0 && latestClose < techEma20 * 0.97) ||
+            (techEma10 > 0 && techEma20 > 0 && techEma10 < techEma20))
+      );
+
       // Qullamaggie Lifecycle
       const isTodayQualifyingQulla =
         latestQulla &&
@@ -515,7 +535,9 @@ export async function syncAnalysisToFirebase() {
         : 999;
 
       const isQullaActiveOrPaused =
-        waveInfo && (isTodayQualifyingQulla || (missedBusinessDaysQulla >= 0 && missedBusinessDaysQulla <= PAUSE_GRACE_DAYS));
+        waveInfo &&
+        (isTodayQualifyingQulla ||
+          (!isQullaTrendBroken && missedBusinessDaysQulla >= 0 && missedBusinessDaysQulla <= PAUSE_GRACE_DAYS));
 
       // Early Surf Lifecycle
       const isTodayQualifyingEarlySurf =
@@ -528,8 +550,53 @@ export async function syncAnalysisToFirebase() {
         ? businessDaysBetween(earlySurfWaveInfo.wave_last_date, latestGlobalRunDate)
         : 999;
 
-      const isEarlySurfActiveOrPaused =
-        earlySurfWaveInfo && (isTodayQualifyingEarlySurf || (missedBusinessDaysEarlySurf >= 0 && missedBusinessDaysEarlySurf <= PAUSE_GRACE_DAYS));
+      const isEarlySurfActiveOrPausedRaw =
+        earlySurfWaveInfo &&
+        (isTodayQualifyingEarlySurf ||
+          (!isEarlySurfTrendBroken && missedBusinessDaysEarlySurf >= 0 && missedBusinessDaysEarlySurf <= PAUSE_GRACE_DAYS));
+
+      // Pre-compute Early Surf conviction and filter out low-performing Tier B/C setups
+      let earlySurfPrepared = null;
+      if (isEarlySurfActiveOrPausedRaw) {
+        const esLifecycleStatus = isTodayQualifyingEarlySurf || missedBusinessDaysEarlySurf === 0 ? 'active' : 'paused';
+        const baseESRow = isTodayQualifyingEarlySurf ? latestEarlySurf : earlySurfWaveInfo.last_qualifying_row;
+        const effectivePrice =
+          perf.latest_price ??
+          (latestEarlySurf?.price ? Number(latestEarlySurf.price) : Number(baseESRow.price) || 0);
+
+        let parsedReason = baseESRow.reason;
+        if (typeof parsedReason === 'string') {
+          try {
+            parsedReason = JSON.parse(parsedReason);
+          } catch {}
+        }
+
+        const esConviction = computeConviction({
+          analysisType: 'early_surf',
+          status: baseESRow.status,
+          score: baseESRow.score,
+          price: effectivePrice,
+          reason: parsedReason,
+          fundScore: latestFund?.score || 0,
+          fundReason: latestFund?.reason || {},
+          universeSector: univSector,
+          lifecycleStatus: esLifecycleStatus,
+          upgradedToCandidate: earlySurfWaveInfo.upgraded_to_candidate,
+          sectorLeadershipMap,
+        });
+
+        if (esConviction.tier === 'A+' || esConviction.tier === 'A') {
+          earlySurfPrepared = {
+            esLifecycleStatus,
+            baseESRow,
+            effectivePrice,
+            parsedReason,
+            esConviction,
+          };
+        }
+      }
+
+      const isEarlySurfActiveOrPaused = Boolean(earlySurfPrepared);
 
       if (isQullaActiveOrPaused || isEarlySurfActiveOrPaused) {
         data.analysis = {
@@ -602,35 +669,10 @@ export async function syncAnalysisToFirebase() {
           data.analysis.qullamaggie = FieldValue.delete();
         }
 
-        // Attach Early Surf if active or paused
-        if (isEarlySurfActiveOrPaused) {
+        // Attach Early Surf if active or paused (A+ and A tiers only)
+        if (earlySurfPrepared) {
           syncedEarlySurfCount++;
-          const esLifecycleStatus = isTodayQualifyingEarlySurf || missedBusinessDaysEarlySurf === 0 ? 'active' : 'paused';
-          const baseESRow = isTodayQualifyingEarlySurf ? latestEarlySurf : earlySurfWaveInfo.last_qualifying_row;
-          const effectivePrice =
-            perf.latest_price ??
-            (latestEarlySurf?.price ? Number(latestEarlySurf.price) : Number(baseESRow.price) || 0);
-
-          let parsedReason = baseESRow.reason;
-          if (typeof parsedReason === 'string') {
-            try {
-              parsedReason = JSON.parse(parsedReason);
-            } catch {}
-          }
-
-          const esConviction = computeConviction({
-            analysisType: 'early_surf',
-            status: baseESRow.status,
-            score: baseESRow.score,
-            price: effectivePrice,
-            reason: parsedReason,
-            fundScore: latestFund?.score || 0,
-            fundReason: latestFund?.reason || {},
-            universeSector: univSector,
-            lifecycleStatus: esLifecycleStatus,
-            upgradedToCandidate: earlySurfWaveInfo.upgraded_to_candidate,
-            sectorLeadershipMap,
-          });
+          const { esLifecycleStatus, baseESRow, effectivePrice, parsedReason, esConviction } = earlySurfPrepared;
 
           data.analysis.early_surf = {
             ...baseESRow,
@@ -690,9 +732,14 @@ export async function syncAnalysisToFirebase() {
         data.analysis_timestamp = new Date();
         batch.set(docRef, data, { merge: true });
       } else {
-        // Check if this symbol dropped within the last 14 calendar days
-        if (waveInfo && missedBusinessDaysQulla > PAUSE_GRACE_DAYS) {
-          const droppedDate = addBusinessDays(waveInfo.wave_last_date, PAUSE_GRACE_DAYS + 1);
+        // Check if this symbol dropped within the last 14 calendar days (grace expired OR trend broken)
+        const isImmediateTrendDrop = Boolean(
+          waveInfo && !isTodayQualifyingQulla && isQullaTrendBroken && missedBusinessDaysQulla >= 0 && missedBusinessDaysQulla <= PAUSE_GRACE_DAYS
+        );
+        if (waveInfo && (missedBusinessDaysQulla > PAUSE_GRACE_DAYS || isImmediateTrendDrop)) {
+          const droppedDate = isImmediateTrendDrop
+            ? latestGlobalRunDate
+            : addBusinessDays(waveInfo.wave_last_date, PAUSE_GRACE_DAYS + 1);
           const daysSinceDropped = calendarDaysBetween(droppedDate, latestGlobalRunDate);
           if (daysSinceDropped >= 0 && daysSinceDropped <= DROPPED_RETENTION_CALENDAR_DAYS) {
             let fundSector = null;
@@ -709,6 +756,7 @@ export async function syncAnalysisToFirebase() {
               wave_start_date: waveInfo.wave_start_date,
               wave_last_date: waveInfo.wave_last_date,
               dropped_date: droppedDate,
+              drop_reason: isImmediateTrendDrop ? 'trend_broken' : 'grace_expired',
               days_since_dropped: daysSinceDropped,
               missed_business_days: missedBusinessDaysQulla,
               wave_active_days: waveInfo.wave_active_days,

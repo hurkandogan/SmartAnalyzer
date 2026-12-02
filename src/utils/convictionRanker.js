@@ -171,7 +171,19 @@ export function computeConviction({
       (curPrice > 0 && suggestedStop ? Number((((curPrice - suggestedStop) / curPrice) * 100).toFixed(2)) : 2.5);
     stopToAdr = adrPct > 0 ? Number((riskPct / adrPct).toFixed(2)) : 0.7;
 
-    if (riskPct >= 1.0 && riskPct <= 2.5) {
+    if (tp.stop_basis === '2x_atr14_eod') {
+      if (riskPct <= 7.5 || stopToAdr <= 2.0) {
+        riskRewardPts = 20;
+        tags.push(`🛡️ -${riskPct.toFixed(1)}% Stop (2x ATR EOD)`);
+      } else if (riskPct <= 10.0 || stopToAdr <= 2.5) {
+        riskRewardPts = 16;
+        tags.push(`🛡️ -${riskPct.toFixed(1)}% Stop (2x ATR)`);
+      } else if (riskPct <= 12.5) {
+        riskRewardPts = 12;
+      } else {
+        riskRewardPts = 7;
+      }
+    } else if (riskPct >= 1.0 && riskPct <= 2.5) {
       riskRewardPts = 20;
       tags.push(`🛡️ -${riskPct.toFixed(1)}% Stop (${stopToAdr}x ADR)`);
     } else if (riskPct <= 3.2 || stopToAdr <= 0.75) {

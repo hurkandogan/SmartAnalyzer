@@ -71,12 +71,22 @@ def calculate_early_surf(symbol: str, df: pd.DataFrame, fund_data: dict):
     if not current_sma50 or current_sma50 <= 0:
         return None
 
-    # 2. Daily Range % & ADR (20D)
+    # 2. Daily Range % & ADR (20D) + ATR (14D)
     daily_range_pct = ((high - low) / close.replace(0, np.nan)) * 100.0
     adr20_series = daily_range_pct.rolling(window=20).mean()
     current_adr20 = float(adr20_series.iloc[-1]) if pd.notna(adr20_series.iloc[-1]) else float(daily_range_pct.mean())
     if pd.isna(current_adr20) or current_adr20 <= 0:
         current_adr20 = 2.5
+
+    prev_close = close.shift(1)
+    tr_series = pd.concat(
+        [(high - low), (high - prev_close).abs(), (low - prev_close).abs()],
+        axis=1,
+    ).max(axis=1)
+    atr14_series = tr_series.rolling(window=14).mean()
+    current_atr14 = float(atr14_series.iloc[-1]) if pd.notna(atr14_series.iloc[-1]) else float(tr_series.mean())
+    if pd.isna(current_atr14) or current_atr14 <= 0:
+        current_atr14 = current_price * 0.04
 
     # 3. RVOL & Up/Down Volume & Pocket Pivots
     vol_ma20_series = vol.rolling(20).mean()
@@ -268,14 +278,15 @@ def calculate_early_surf(symbol: str, df: pd.DataFrame, fund_data: dict):
 
     raw_score = int(round(total_score))
 
-    # ── 7. Trade Parametreleri (Giriş Referansı ve EMA20 Altı Stop) ────────
-    # Stop noktası: Doğrudan EMA20'nin bir tık (%0.5) altı (1-2.5% sıkı risk disipliniyle uyumlu)
-    suggested_stop = round(current_ema20 * 0.995, 2)
-    # Emniyet: stop fiyatı girişin en az %1.2 altında, en fazla %3.5 altında olsun
-    if suggested_stop >= current_price * 0.988:
-        suggested_stop = round(current_price * 0.982, 2)
-    elif suggested_stop < current_price * 0.965:
-        suggested_stop = round(current_price * 0.975, 2)
+    # ── 7. Trade Parametreleri (2.0x ATR(14) Kapanış Bazlı Stop + %8 BE) ────
+    # Backtest sonucu: Eski EMA20 -%0.5 intraday stop %94+ oranında fitille eleniyordu.
+    # 2.0x ATR(14) (tercihen kapanış/EOD bazlı, +%8 kârda Breakeven) volatiliteye uyarlı nefes payı verir.
+    suggested_stop = round(current_price - (2.0 * current_atr14), 2)
+    # Emniyet: stop fiyatı girişin en az %5, en fazla %15 altında olsun
+    if suggested_stop > current_price * 0.95:
+        suggested_stop = round(current_price * 0.95, 2)
+    elif suggested_stop < current_price * 0.85:
+        suggested_stop = round(current_price * 0.85, 2)
 
     risk_pct = round(((current_price - suggested_stop) / current_price) * 100.0, 2)
 
@@ -328,9 +339,11 @@ def calculate_early_surf(symbol: str, df: pd.DataFrame, fund_data: dict):
 
     if is_no_setup:
         status = 'no_setup'
-    elif (surf_phase == 'phase_2_bridge_cross' and raw_score >= 74) or (surf_phase == 'phase_1_pre_cross' and raw_score >= 76):
+    elif surf_phase == 'phase_2_bridge_cross' and raw_score >= 74:
+        # Sadece Faz 2 (EMA10 > SMA50 köprü geçişi) doğrudan candidate olur
         status = 'candidate'
     elif raw_score >= 65:
+        # Faz 1 (pre_cross) kesişim gerçekleşene kadar her zaman 'watch' olarak izlenir
         status = 'watch'
     else:
         status = 'no_setup'
@@ -354,6 +367,7 @@ def calculate_early_surf(symbol: str, df: pd.DataFrame, fund_data: dict):
             'close_gt_sma50_days': close_gt_sma50_days,
             'rsi': round(current_rsi, 1),
             'adr20': round(current_adr20, 2),
+            'atr14': round(current_atr14, 2),
             'rvol': round(current_rvol, 2),
             'ud_vol_10d': round(current_ud_vol, 2),
             'pocket_pivots_10d': pp_count_10d,
@@ -365,7 +379,10 @@ def calculate_early_surf(symbol: str, df: pd.DataFrame, fund_data: dict):
         'trade_params': {
             'entry_reference': current_price,
             'suggested_stop': suggested_stop,
-            'stop_basis': 'ema20_minus_0.5pct',
+            'stop_basis': '2x_atr14_eod',
+            'stop_execution': 'EOD_CLOSE',
+            'atr14': round(current_atr14, 2),
+            'breakeven_trigger_pct': 8.0,
             'risk_pct': risk_pct,
         },
         'fundamentals': {

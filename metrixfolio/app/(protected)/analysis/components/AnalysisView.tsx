@@ -1372,6 +1372,7 @@ export default function AnalysisView({
               const upgradeDate = qullamaggie?.upgrade_date || null;
               const isPaused = currentSetup?.lifecycle_status === 'paused';
               const pausedDays = Number(currentSetup?.paused_days) || 0;
+              const maxPauseDays = Number(currentSetup?.max_pause_days) || 3;
               const waveStartDate =
                 currentSetup?.wave_start_date ||
                 (Array.isArray(currentSetup?.history) && currentSetup.history.length > 0
@@ -1490,10 +1491,10 @@ export default function AnalysisView({
                         {isPaused ? (
                           <span
                             className="px-2 py-0.5 rounded-md bg-warning/15 border border-warning/35 text-warning text-[11px] font-bold flex items-center gap-1"
-                            title={`Score did not qualify today. In 5-day grace period (${pausedDays}/5 business days elapsed).`}
+                            title={`Score did not qualify today. In ${maxPauseDays}-day grace period (${pausedDays}/${maxPauseDays} business days elapsed). Dropped immediately if EMA10/EMA20/SMA50 breaks.`}
                           >
                             <FiPauseCircle className="w-3 h-3" />
-                            Paused ({pausedDays}/5d)
+                            Paused ({pausedDays}/{maxPauseDays}d)
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-md bg-success/15 border border-success/30 text-success text-[11px] font-bold">
@@ -1662,8 +1663,18 @@ export default function AnalysisView({
                           </div>
                           <div className="flex justify-between sm:justify-start sm:gap-1.5">
                             <span className="opacity-60">Stop Ref:</span>
-                            <span className="font-mono text-error font-semibold">
+                            <span
+                              className="font-mono text-error font-semibold"
+                              title={
+                                esReasons.trade_params?.stop_basis === '2x_atr14_eod'
+                                  ? '2.0x ATR(14) End-of-Day close stop (move to breakeven at +8%)'
+                                  : undefined
+                              }
+                            >
                               ${esReasons.trade_params?.suggested_stop?.toFixed(2) ?? earlySurf.suggested_stop?.toFixed(2) ?? '—'}
+                              {esReasons.trade_params?.stop_basis === '2x_atr14_eod' && (
+                                <span className="ml-1 text-[10px] opacity-75 font-normal">(2x ATR EOD)</span>
+                              )}
                             </span>
                           </div>
                           <div className="flex justify-between sm:justify-start sm:gap-1.5">
@@ -2066,7 +2077,7 @@ export default function AnalysisView({
                 <span>Closed / Dropped Setups — Last 2 Weeks ({initialDropped.length} Symbols)</span>
               </h3>
               <p className="text-xs opacity-65">
-                Setups that failed to qualify for more than 5 business days. Listed here for 14 days so you can easily remove them from your TradingView watchlists.
+                Setups that failed to qualify for more than 3 business days or broke their MA trend (EMA10/EMA20/SMA50). Listed here for 14 days so you can easily remove them from your TradingView watchlists.
               </p>
             </div>
           </div>
