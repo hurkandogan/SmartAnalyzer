@@ -1497,9 +1497,19 @@ export default function AnalysisView({
                             Paused ({pausedDays}/{maxPauseDays}d)
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-md bg-success/15 border border-success/30 text-success text-[11px] font-bold">
-                            ● Active
-                          </span>
+                          <>
+                            <span className="px-2 py-0.5 rounded-md bg-success/15 border border-success/30 text-success text-[11px] font-bold">
+                              ● Active
+                            </span>
+                            {currentSetup?.reclaimed_from_pause && Number(currentSetup?.reclaimed_pause_days) > 0 && (
+                              <span
+                                className="px-2 py-0.5 rounded-md bg-info/15 border border-info/35 text-info text-[11px] font-bold"
+                                title={`Returned to active after ${currentSetup.reclaimed_pause_days} paused business day(s). Shakeout recovery signal.`}
+                              >
+                                🔄 Reclaimed ({currentSetup.reclaimed_pause_days}d pause)
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1820,7 +1830,7 @@ export default function AnalysisView({
 
                   {/* ── ROW 3: USER'S OPEN SWING POSITION STRIP (IF OPEN) ── */}
                   {symbolOpenPositions.map((pos) => {
-                    const currentP = price > 0 ? price : pos.entry_price;
+                    const currentP = Number(pos.live_price) > 0 ? Number(pos.live_price) : price > 0 ? price : pos.entry_price;
                     const unrealizedUsd = (currentP - pos.entry_price) * pos.remaining_shares;
                     const unrealizedPct =
                       pos.entry_price > 0 ? ((currentP - pos.entry_price) / pos.entry_price) * 100 : 0;
@@ -1837,6 +1847,24 @@ export default function AnalysisView({
                             <span className="px-2 py-0.5 rounded bg-primary text-primary-content font-black text-[10px] uppercase tracking-wider">
                               📌 OPEN POSITION
                             </span>
+                            <span
+                              className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 font-bold text-[10px]"
+                              title={
+                                pos.live_updated_at
+                                  ? `Guardian active (60s US hours). Last live price: $${currentP.toFixed(2)}`
+                                  : 'Guardian watches this position every 60s during US market hours and alerts your Private Telegram.'
+                              }
+                            >
+                              🛡️ Guardian 60s
+                            </span>
+                            {pos.breakeven_armed && (
+                              <span
+                                className="px-2 py-0.5 rounded bg-info/15 border border-info/35 text-info font-bold text-[10px]"
+                                title="Hit +8% target — Guardian will alert if price returns to your entry price."
+                              >
+                                🛡️ BE Armed
+                              </span>
+                            )}
                             <span className="font-mono font-bold">
                               {pos.remaining_shares} / {pos.initial_shares} Shares @ ${pos.entry_price.toFixed(2)}
                             </span>

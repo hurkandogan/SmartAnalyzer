@@ -613,3 +613,165 @@ export async function getSystemHealthAction(idToken: string): Promise<{
     };
   }
 }
+
+export interface UserTelegramConfigRow {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: string;
+  chatId: string;
+  username: string;
+  enabled: boolean;
+}
+
+export async function listUserTelegramConfigsAction(idToken: string): Promise<{
+  success: boolean;
+  users?: UserTelegramConfigRow[];
+  botUsername?: string;
+  error?: string;
+}> {
+  try {
+    await verifyOwner(idToken);
+
+    const [usersSnap, authList, botCfgSnap] = await Promise.all([
+      adminDb.collection('users').get(),
+      adminAuth.listUsers(100),
+      adminDb.collection('screener').doc('telegram_config').get(),
+    ]);
+
+    const authMap = new Map(authList.users.map((u) => [u.uid, u]));
+    const rows: UserTelegramConfigRow[] = await Promise.all(
+      usersSnap.docs.map(async (uDoc) => {
+        const uData = uDoc.data() || {};
+        const authUser = authMap.get(uDoc.id);
+        const { displayName } = extractNameParts(
+          { uid: uDoc.id, email: authUser?.email || uData.email, displayName: authUser?.displayName },
+          uData,
+        );
+        const tgSnap = await adminDb
+          .collection('users')
+          .doc(uDoc.id)
+          .collection('configuration')
+          .doc('telegram')
+          .get();
+        const tg = tgSnap.exists ? tgSnap.data() || {} : {};
+        return {
+          uid: uDoc.id,
+          displayName,
+          email: authUser?.email || uData.email || '',
+          role: String(uData.role || 'user'),
+          chatId: String(tg.chat_id || tg.chatId || ''),
+          username: String(tg.username || ''),
+          enabled: tg.enabled !== false && Boolean(tg.chat_id || tg.chatId),
+        };
+      }),
+    );
+
+    rows.sort((a, b) => (a.role === 'owner' ? -1 : 1) - (b.role === 'owner' ? -1 : 1) || a.displayName.localeCompare(b.displayName));
+
+    return {
+      success: true,
+      users: rows,
+      botUsername: String(botCfgSnap.data()?.private_bot_username || 'Analyatfolio_bot'),
+    };
+  } catch (error: any) {
+    console.error('listUserTelegramConfigsAction error:', error);
+    return { success: false, error: error?.message || 'Failed to load Telegram configs' };
+  }
+}
+
+export async function saveUserTelegramConfigAction(
+  idToken: string,
+  targetUid: string,
+  payload: { chatId: string; enabled: boolean },
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await verifyOwner(idToken);
+    if (!targetUid) throw new Error('Missing targetUid');
+
+    const cleanChatId = String(payload.chatId || '').trim();
+    await adminDb
+      .collection('users')
+      .doc(targetUid)
+      .collection('configuration')
+      .doc('telegram')
+      .set(
+        {
+          chat_id: cleanChatId,
+          enabled: Boolean(payload.enabled),
+          bot_username: 'Analyatfolio_bot',
+          updated_at: new Date().toISOString(),
+        },
+        { merge: true },
+      );
+
+    return { success: true };
+  } catch (error: any) {
+    console.error('saveUserTelegramConfigAction error:', error);
+    return { success: false, error: error?.message || 'Failed to save Telegram config' };
+  }
+}
+
+export async function sendUserTelegramTestAction(
+  idToken: string,
+  targetUid: string,
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await verifyOwner(idToken);
+    if (!targetUid) throw new Error('Missing targetUid');
+
+    const [userDoc, tgDoc, botCfgDoc] = await Promise.all([
+      adminDb.collection('users').doc(targetUid).get(),
+      adminDb.collection('users').doc(targetUid).collection('configuration').doc('telegram').get(),
+      adminDb.collection('screener').doc('telegram_config').get(),
+    ]);
+
+    const tg = tgDoc.exists ? tgDoc.data() || {} : {};
+    const chatId = String(tg.chat_id || tg.chatId || '').trim();
+    if (!chatId) {
+      return { success: false, error: 'No Chat ID saved for this user yet.' };
+    }
+
+    const botToken =
+      tg.bot_token ||
+      tg.botToken ||
+      process.env.TELEGRAM_PRIVATE_BOT_TOKEN ||
+      botCfgDoc.data()?.private_bot_token ||
+      '';
+
+    if (!botToken) {
+      return { success: false, error: 'Private Telegram bot token is not configured on server.' };
+    }
+
+    const uData = userDoc.data() || {};
+    const userLabel = uData.displayName || uData.firstName || uData.email?.split('@')[0] || targetUid;
+
+    const text =
+      `🛡️ <b>Metrixfolio Private Guardian — Test</b>\n\n` +
+      `👤 Kullanıcı: <b>${userLabel}</b>\n` +
+      `✅ Özel 1-1 DM bağlantısı çalışıyor!\n` +
+      `<i>(${new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Berlin' })})</i>`;
+
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      return { success: false, error: `Telegram API (${res.status}): ${errBody}` };
+    }
+
+    return { success: true };
+  } catch (error: any) {
+    console.error('sendUserTelegramTestAction error:', error);
+    return { success: false, error: error?.message || 'Failed to send test message' };
+  }
+}
+

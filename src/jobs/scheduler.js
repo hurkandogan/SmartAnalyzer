@@ -7,6 +7,7 @@ import { runMacroCalendarSync } from './macroCalendarSync.js';
 import { runEarningsCalendarSync } from './earningsCalendarSync.js';
 import { runAnalysisBot } from './analysisBot.js';
 import { runMarketStatusSync } from './marketStatusSync.js';
+import { runPositionGuardian, runBreakoutWatcher, getNyTimeInfo } from './intradayGuardian.js';
 import { logger, dbLogger } from '../utils/logger.js';
 
 /**
@@ -14,6 +15,33 @@ import { logger, dbLogger } from '../utils/logger.js';
  * All jobs are also exported as standalone functions for manual triggering via API.
  */
 export function startScheduler() {
+  // ── Live Intraday Position Guardian: every 1 minute Mon-Fri (active only 09:30-16:05 NY, DST-safe) ──
+  let guardianBusy = false;
+  cron.schedule('* * * * 1-5', async () => {
+    if (guardianBusy) return;
+    const ny = getNyTimeInfo();
+    if (!ny.isMarketOpen) return;
+    guardianBusy = true;
+    try {
+      await runPositionGuardian({ isEodCheck: ny.isEodWindow });
+    } catch (error) {
+      logger.error(`[CRON] Intraday Position Guardian failed: ${error.message}`);
+    } finally {
+      guardianBusy = false;
+    }
+  });
+
+  // ── Live Intraday A+ Breakout Watcher: every 20 minutes Mon-Fri (active only 09:45-15:50 NY) ──
+  cron.schedule('*/20 * * * 1-5', async () => {
+    const ny = getNyTimeInfo();
+    if (!ny.isBreakoutWindow) return;
+    try {
+      await runBreakoutWatcher();
+    } catch (error) {
+      logger.error(`[CRON] Intraday Breakout Watcher failed: ${error.message}`);
+    }
+  });
+
   // ── Portfolio & Market Status Sync: every 30 minutes, Mon-Fri ──
   cron.schedule('*/30 * * * 1-5', async () => {
     logger.info('[CRON] Portfolio & Market Status Sync triggered');
@@ -106,7 +134,7 @@ export function startScheduler() {
     }
   });
 
-  logger.info('Scheduler started — 7 jobs registered');
+  logger.info('Scheduler started — 9 jobs registered (incl. Intraday Guardian & Breakout Watcher)');
 }
 
-export { runPortfolioSync, runCurrencyUpdate, runDataMiner, runMarketWeather, runMacroCalendarSync, runEarningsCalendarSync, runAnalysisBot };
+export { runPortfolioSync, runCurrencyUpdate, runDataMiner, runMarketWeather, runMacroCalendarSync, runEarningsCalendarSync, runAnalysisBot, runPositionGuardian, runBreakoutWatcher };

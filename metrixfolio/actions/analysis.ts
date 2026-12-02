@@ -54,6 +54,11 @@ export interface AnalysisPosition {
   created_at: string;
   updated_at: string;
   closed_at?: string;
+  live_price?: number;
+  live_pnl_pct?: number;
+  live_day_change_pct?: number;
+  live_updated_at?: string;
+  breakeven_armed?: boolean;
 }
 
 export interface PublicStockNote {

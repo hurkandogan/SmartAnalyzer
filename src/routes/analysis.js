@@ -4,6 +4,7 @@ import { config } from '../config/index.js';
 import { logger } from '../utils/logger.js';
 import { getDb } from '../services/firebase.js';
 import { getCachedMarketStatus, runMarketStatusSync } from '../jobs/marketStatusSync.js';
+import { runPositionGuardian, runBreakoutWatcher } from '../jobs/intradayGuardian.js';
 import { computeConviction, buildSectorLeadershipMap } from '../utils/convictionRanker.js';
 
 const { Pool } = pkg;
@@ -42,6 +43,22 @@ analysisRoutes.get('/market-status', async (c) => {
     const fallback = getCachedMarketStatus();
     if (fallback) return c.json(fallback);
     return c.json({ error: 'Failed to compute market status' }, 500);
+  }
+});
+
+analysisRoutes.post('/guardian-check', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const force = body?.force !== false;
+    const isEodCheck = Boolean(body?.eod);
+    const [posRes, brkRes] = await Promise.all([
+      runPositionGuardian({ isEodCheck, force }),
+      runBreakoutWatcher({ force }),
+    ]);
+    return c.json({ status: 'ok', positionGuardian: posRes, breakoutWatcher: brkRes });
+  } catch (err) {
+    logger.error(`[AnalysisRoute] Manual guardian-check failed: ${err.message}`);
+    return c.json({ error: err.message }, 500);
   }
 });
 

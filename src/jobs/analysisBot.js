@@ -4,6 +4,7 @@ import path from 'path';
 import { logger, dbLogger } from '../utils/logger.js';
 import { getDb } from '../services/firebase.js';
 import { computeConviction, buildSectorLeadershipMap } from '../utils/convictionRanker.js';
+import { sendPublicTelegram } from '../services/telegram.js';
 import pkg from 'pg';
 
 const { Pool } = pkg;
@@ -445,6 +446,11 @@ export async function syncAnalysisToFirebase() {
               status: s.status,
             }));
 
+          const prevSig = lastWave.length >= 2 ? lastWave[lastWave.length - 2] : null;
+          const prevGapBizDays = prevSig ? businessDaysBetween(prevSig.sig_date, lastSig.sig_date) : 0;
+          const reclaimedPauseDays =
+            prevGapBizDays >= 2 && prevGapBizDays <= PAUSE_GRACE_DAYS + 1 ? prevGapBizDays - 1 : 0;
+
           latestWaveMap.set(sym, {
             wave_number: waves.length,
             wave_start_date: firstSig.sig_date,
@@ -455,6 +461,7 @@ export async function syncAnalysisToFirebase() {
             wave_peak_status: peakStatus,
             upgraded_to_candidate: upgradedToCandidate,
             upgrade_date: upgradeDate,
+            reclaimed_pause_days: reclaimedPauseDays,
             last_qualifying_row: lastSig,
             history: historyDesc,
           });
@@ -478,6 +485,7 @@ export async function syncAnalysisToFirebase() {
     let pausedAnalysisCount = 0;
     let syncedEarlySurfCount = 0;
     const droppedAnalysesList = [];
+    const reclaimedAlerts = [];
 
     let batch = firestore.batch();
     let opCount = 0;
@@ -633,6 +641,23 @@ export async function syncAnalysisToFirebase() {
             sectorLeadershipMap,
           });
 
+          const qReclaimedToday =
+            lifecycleStatus === 'active' &&
+            waveInfo.wave_last_date === latestGlobalRunDate &&
+            waveInfo.reclaimed_pause_days > 0;
+
+          if (qReclaimedToday && (qConviction.tier === 'A+' || qConviction.tier === 'A')) {
+            reclaimedAlerts.push({
+              symbol: sym,
+              type: 'Qullamaggie',
+              tier: qConviction.tier,
+              status: baseQullaRow.status,
+              pauseDays: waveInfo.reclaimed_pause_days,
+              price: effectivePrice,
+              stop: qConviction.suggested_stop,
+            });
+          }
+
           data.analysis.qullamaggie = {
             ...baseQullaRow,
             price: effectivePrice,
@@ -645,6 +670,8 @@ export async function syncAnalysisToFirebase() {
             lifecycle_status: lifecycleStatus,
             paused_days: lifecycleStatus === 'paused' ? missedBusinessDaysQulla : 0,
             max_pause_days: PAUSE_GRACE_DAYS,
+            reclaimed_from_pause: qReclaimedToday,
+            reclaimed_pause_days: qReclaimedToday ? waveInfo.reclaimed_pause_days : 0,
             wave_start_date: waveInfo.wave_start_date,
             wave_last_date: waveInfo.wave_last_date,
             wave_active_days: waveInfo.wave_active_days,
@@ -673,6 +700,22 @@ export async function syncAnalysisToFirebase() {
         if (earlySurfPrepared) {
           syncedEarlySurfCount++;
           const { esLifecycleStatus, baseESRow, effectivePrice, parsedReason, esConviction } = earlySurfPrepared;
+          const esReclaimedToday =
+            esLifecycleStatus === 'active' &&
+            earlySurfWaveInfo.wave_last_date === latestGlobalRunDate &&
+            earlySurfWaveInfo.reclaimed_pause_days > 0;
+
+          if (esReclaimedToday) {
+            reclaimedAlerts.push({
+              symbol: sym,
+              type: 'Early Surf',
+              tier: esConviction.tier,
+              status: baseESRow.status,
+              pauseDays: earlySurfWaveInfo.reclaimed_pause_days,
+              price: effectivePrice,
+              stop: parsedReason?.trade_params?.suggested_stop || esConviction.suggested_stop || null,
+            });
+          }
 
           data.analysis.early_surf = {
             ...baseESRow,
@@ -685,6 +728,8 @@ export async function syncAnalysisToFirebase() {
             lifecycle_status: esLifecycleStatus,
             paused_days: esLifecycleStatus === 'paused' ? missedBusinessDaysEarlySurf : 0,
             max_pause_days: PAUSE_GRACE_DAYS,
+            reclaimed_from_pause: esReclaimedToday,
+            reclaimed_pause_days: esReclaimedToday ? earlySurfWaveInfo.reclaimed_pause_days : 0,
             wave_start_date: earlySurfWaveInfo.wave_start_date,
             wave_last_date: earlySurfWaveInfo.wave_last_date,
             wave_active_days: earlySurfWaveInfo.wave_active_days,
@@ -808,6 +853,38 @@ export async function syncAnalysisToFirebase() {
       latest_run_date: latestGlobalRunDate,
       updated_at: new Date(),
     });
+
+    // Send daily Reclaimed-from-Pause Telegram summary (once per trading date)
+    if (reclaimedAlerts.length > 0) {
+      try {
+        const stateRef = firestore.collection('screener').doc('guardian_state');
+        const stateSnap = await stateRef.get();
+        const stateData = stateSnap.exists ? stateSnap.data() : {};
+        const reclaimSentKey = `reclaimed_${latestGlobalRunDate}`;
+
+        if (!stateData[reclaimSentKey]) {
+          // Prioritize A+ first, then A
+          reclaimedAlerts.sort((a, b) => (a.tier === 'A+' ? -1 : 1) - (b.tier === 'A+' ? -1 : 1));
+          const topReclaimed = reclaimedAlerts.slice(0, 12);
+          const lines = topReclaimed.map(
+            (r) =>
+              `• <b>${r.symbol}</b> [${r.tier} ${r.type}] — <b>${r.pauseDays}g pause'dan döndü</b> ($${Number(r.price || 0).toFixed(2)}` +
+              (r.stop ? ` | Stop: $${Number(r.stop).toFixed(2)}` : '') +
+              `)`
+          );
+          const msg =
+            `🔄 <b>[PAUSE'DAN DÖNENLER — ${latestGlobalRunDate}]</b>\n\n` +
+            lines.join('\n') +
+            `\n\n<i>1–3 gün dinlenip tekrar kuralları sağlayan A+/A hisseler.</i>`;
+          const ok = await sendPublicTelegram(msg);
+          if (ok) {
+            await stateRef.set({ [reclaimSentKey]: new Date().toISOString() }, { merge: true });
+          }
+        }
+      } catch (tgErr) {
+        logger.warn(`[AnalysisBot] Reclaimed Telegram dispatch failed: ${tgErr.message}`);
+      }
+    }
 
     // Refresh Market Status & Options Cockpit in Firebase (screener/market_status)
     try {

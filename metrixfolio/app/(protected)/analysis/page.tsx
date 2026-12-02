@@ -30,6 +30,9 @@ export default async function AnalysisPage() {
         {/* Bot Schedule Info */}
         <div className="flex flex-wrap gap-2 text-xs opacity-60 font-mono shrink-0">
           <div className="bg-base-200 px-3 py-1.5 rounded-lg border border-base-300">
+            🛡️ <span className="font-bold">Guardian:</span> 60s (US Hours)
+          </div>
+          <div className="bg-base-200 px-3 py-1.5 rounded-lg border border-base-300">
             🚦 <span className="font-bold">Market Pulse:</span> Every 30m (Mon-Fri)
           </div>
           <div className="bg-base-200 px-3 py-1.5 rounded-lg border border-base-300">

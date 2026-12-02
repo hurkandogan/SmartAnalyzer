@@ -2,6 +2,7 @@
 
 import { useAuth } from '@/context/AuthProvider';
 import UserAccessManager from './components/UserAccessManager';
+import TelegramAlertsPanel from './components/TelegramAlertsPanel';
 import SystemToolsPanel from './components/SystemToolsPanel';
 
 export default function SettingsPage() {
@@ -26,6 +27,8 @@ export default function SettingsPage() {
         </div>
         <UserAccessManager />
       </div>
+
+      <TelegramAlertsPanel />
 
       <SystemToolsPanel />
     </div>
