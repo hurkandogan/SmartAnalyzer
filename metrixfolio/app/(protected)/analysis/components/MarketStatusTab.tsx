@@ -9,8 +9,66 @@ import {
   FiAlertTriangle,
   FiZap,
   FiLayers,
+  FiInfo,
 } from 'react-icons/fi';
 import { getMarketStatusAction } from '@/actions/analysis';
+
+const SENSOR_TR_TIPS: Record<string, string> = {
+  distribution_days:
+    'Son 25 iş gününde endeksin düne göre daha yüksek hacimle -%0.2 ve altı eksi kapattığı gün sayısı. Büyük fonların gizlice mal boşalttığını gösterir; 5 ve üstü kırmızı alarmdır.',
+  defensive_rotation:
+    'XLY (lüks tüketim: Amazon, Tesla) / XLP (zorunlu gıda: Walmart, Coca-Cola) oranı ve HYG (riskli tahvil). Büyük para düşüşten 1–2 hafta önce lüksten çıkıp gıda ve güvenli tahvile kaçar.',
+  breadth_divergence:
+    'Veritabanımızdaki 1.600+ hissenin kaçı son 20 günün en yükseğinde (NH) ve en dibinde (NL)? Endeks zirvedeyken dipler zirveleri geçerse ralli içi boş demektir.',
+  leader_breakdown:
+    'Kömür madenindeki kanarya mantığı: Büyük düşüşten önce ilk olarak Qullamaggie listesindeki en güçlü lider hisseler EMA20/SMA50 altına kırılır. Düşük % = liderler sağlam.',
+  fear_structure:
+    'CBOE SKEW > 145 kurumsalların ani çöküşe karşı uzak Put topladığını, VIX9D/VIX > 1.0 ise önümüzdeki 9 gün için yakın tarihli panik başladığını gösterir.',
+};
+
+function InfoTip({
+  text,
+  align = 'left',
+}: {
+  text: string;
+  align?: 'left' | 'right' | 'center';
+}) {
+  const [open, setOpen] = useState(false);
+  const posCls =
+    align === 'right'
+      ? 'right-0'
+      : align === 'center'
+        ? 'left-1/2 -translate-x-1/2'
+        : 'left-0';
+
+  return (
+    <span
+      className="relative inline-flex items-center align-middle"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        onBlur={() => setOpen(false)}
+        aria-label="Bilgi"
+        className="inline-flex items-center justify-center text-base-content/50 hover:text-primary focus:text-primary transition-colors cursor-help p-0.5"
+      >
+        <FiInfo className="w-3.5 h-3.5" />
+      </button>
+      {open && (
+        <span
+          className={`absolute bottom-full mb-2 ${posCls} z-50 w-64 sm:w-72 p-2.5 rounded-xl bg-base-100 text-base-content border border-base-content/20 shadow-2xl text-[11px] font-sans font-normal normal-case tracking-normal leading-relaxed text-left pointer-events-none`}
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
 
 const LIGHT_STYLES: Record<string, {
   dot: string;
@@ -414,8 +472,9 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
             <div className="flex items-start md:items-center gap-3">
               <span className={`w-3 h-3 rounded-full shrink-0 mt-1 md:mt-0 ${LIGHT_STYLES[rotation.light]?.dot}`} />
               <div>
-                <div className="text-xs font-extrabold uppercase tracking-wide">
-                  Equal-Weight Breadth Rotation (RSP vs SPY &amp; QQQ):{' '}
+                <div className="text-xs font-extrabold uppercase tracking-wide flex items-center gap-1 flex-wrap">
+                  <span>Equal-Weight Breadth Rotation (RSP vs SPY &amp; QQQ):</span>
+                  <InfoTip text="RSP tüm S&P 500 hisselerine eşit ağırlık verir; SPY ise sadece Apple/Nvidia gibi devlere bakar. RSP düşerken SPY çıkıyorsa ralli sadece 5–10 dev şirketin sırtında demektir." />
                   <span className={LIGHT_STYLES[rotation.light]?.text}>{rotation.title}</span>
                 </div>
                 <p className="text-xs opacity-70 mt-0.5">{rotation.description}</p>
@@ -478,6 +537,7 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                     <h3 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-1.5">
                       <span>🚨</span>
                       <span>Market Top Detector (Early Warning)</span>
+                      <InfoTip text="Borsa daha düşmeden, büyük fonların gizlice mal boşaltmaya başladığını 5 öncü sensörle yakalar (0–100 tehlike puanı). 60+ dikkat ve kâr kilitle, 80+ nakit ve hedge zamanı." />
                     </h3>
                     <p className="text-[11px] opacity-60">
                       5 leading institutional sensors to spot distribution before indices break
@@ -522,12 +582,12 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                     return (
                       <div
                         key={s.id}
-                        title={s.detail}
                         className="flex items-center justify-between gap-2 bg-base-300/60 border border-base-content/5 rounded-lg px-2.5 py-1.5 text-xs"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <span className={`w-2 h-2 rounded-full shrink-0 ${dotCls}`} />
                           <span className="font-semibold truncate">{s.label}</span>
+                          <InfoTip text={SENSOR_TR_TIPS[s.id] || s.detail} />
                         </div>
                         <div className="flex items-center gap-2.5 shrink-0 font-mono text-[11px]">
                           <span className="opacity-80">{s.value}</span>
@@ -569,6 +629,7 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                       <h3 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-1.5">
                         <span>🎯</span>
                         <span>Options Pricing &amp; Put/Call Skew Radar</span>
+                        <InfoTip text="Opsiyon alacağın zaman Put mu ucuz, Call mu ucuz yoksa kazıklanıyor musun onu gösterir. PUT: CHEAP ise düz Put alınabilir; PUT: EXPENSIVE ise çıplak Put yerine Bear Put Spread yap!" />
                       </h3>
                       <p className="text-[11px] opacity-60">
                         Live QQQ {options_pricing.qqq_dte ? `${options_pricing.qqq_dte} DTE (${options_pricing.qqq_exp})` : '30–45 DTE'} chain • Are Puts or Calls cheap?
@@ -593,7 +654,10 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                   {/* 4 Key Options Pricing Metrics */}
                   <div className="grid grid-cols-2 gap-2.5 text-xs font-mono">
                     <div className="bg-base-300/60 border border-base-content/5 rounded-xl p-2.5">
-                      <div className="text-[10px] uppercase opacity-55">VIX IV Rank (1Y)</div>
+                      <div className="text-[10px] uppercase opacity-75 flex items-center gap-1">
+                        <span>VIX IV Rank (1Y)</span>
+                        <InfoTip text="VIX son 1 yılda gördüğü en düşük ve en yüksek seviyenin kaçıncı basamağında? <%25 = opsiyonlar ucuz (alım zamanı), >%60 = opsiyonlar pahalı (prim sat veya spread kur)." />
+                      </div>
                       <div className="text-base font-black mt-0.5">
                         {options_pricing.vix_ivr_1y !== null && options_pricing.vix_ivr_1y !== undefined
                           ? `${options_pricing.vix_ivr_1y}%`
@@ -605,7 +669,10 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                     </div>
 
                     <div className="bg-base-300/60 border border-base-content/5 rounded-xl p-2.5">
-                      <div className="text-[10px] uppercase opacity-55">5% OTM Put/Call Skew</div>
+                      <div className="text-[10px] uppercase opacity-75 flex items-center gap-1">
+                        <span>5% OTM Put/Call Skew</span>
+                        <InfoTip align="right" text="36 gün sonrası için QQQ'nun %5 aşağısındaki Put ile %5 yukarısındaki Call'ın fiyat şişkinliğini (IV) kıyaslar. 1.25x üstü = Put'lar pahalı şişmiş, Call'lar görece ucuz." />
+                      </div>
                       <div className="text-base font-black mt-0.5">
                         {options_pricing.put_call_skew_ratio !== null && options_pricing.put_call_skew_ratio !== undefined
                           ? `${options_pricing.put_call_skew_ratio}x`
@@ -617,7 +684,10 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                     </div>
 
                     <div className="bg-base-300/60 border border-base-content/5 rounded-xl p-2.5">
-                      <div className="text-[10px] uppercase opacity-55">CBOE SKEW Index</div>
+                      <div className="text-[10px] uppercase opacity-75 flex items-center gap-1">
+                        <span>CBOE SKEW Index</span>
+                        <InfoTip text="S&P 500'de büyük fonların çöküş sigortası (uzak OTM Put) talebini ölçer. Normali 115–135; 145 üstü kurumsalların ani sert düşüşe karşı sigorta topladığını gösterir." />
+                      </div>
                       <div
                         className={`text-base font-black mt-0.5 ${
                           (options_pricing.cboe_skew || 0) >= 145
@@ -635,7 +705,10 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                     </div>
 
                     <div className="bg-base-300/60 border border-base-content/5 rounded-xl p-2.5">
-                      <div className="text-[10px] uppercase opacity-55">QQQ Put/Call Flow</div>
+                      <div className="text-[10px] uppercase opacity-75 flex items-center gap-1">
+                        <span>QQQ Put/Call Flow</span>
+                        <InfoTip align="right" text="Bugün QQQ'da işlem gören Put adedinin Call adedine oranı (Flow = Akış). 1.00 üstü Put alım paniği, 0.70 altı alıcı iştahı demektir." />
+                      </div>
                       <div className="text-base font-black mt-0.5">
                         {options_pricing.pc_vol_ratio !== null && options_pricing.pc_vol_ratio !== undefined
                           ? `${options_pricing.pc_vol_ratio}x Vol`
@@ -659,8 +732,9 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
           <div className="flex items-center gap-2.5">
             <FiLayers className="w-4 h-4 text-cyan-400" />
             <div>
-              <h3 className="text-sm font-extrabold uppercase tracking-wider">
-                Internal Market Breadth &amp; Wave Barometer ({breadth.total_stocks || 1609} Active Stocks)
+              <h3 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                <span>Internal Market Breadth &amp; Wave Barometer ({breadth.total_stocks || 1609} Active Stocks)</span>
+                <InfoTip text="Sadece endekse değil, veritabanımızdaki 1.600+ hissenin içine bakar. Piyasanın gerçekten geneli mi yükseliyor yoksa sadece birkaç dev şirket mi endeksi tutuyor onu ölçer." />
               </h3>
               <p className="text-xs opacity-60">
                 Live breakdown of how many stocks are surfing in Bull Trend, Early Surf, Pullback, or Bear Downtrend
@@ -944,7 +1018,10 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
             </div>
 
             <div className="bg-base-300/60 border border-base-content/10 rounded-xl p-2.5">
-              <div className="text-[10px] opacity-55 uppercase">Universe Med IV</div>
+              <div className="text-[10px] opacity-75 uppercase flex items-center gap-1">
+                <span>Universe Med IV</span>
+                <InfoTip text="1.600+ hissenin ortanca opsiyon volatilitesi (IV). Yüksek IV prim satmayı (Wheel / CSP) kârlı yapar; düşük IV opsiyon almayı ucuzlatır." />
+              </div>
               <div className="text-lg font-black text-amber-400">
                 {setups.options_wheel?.universe_median_iv_pct ?? '—'}%
               </div>
@@ -977,8 +1054,9 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
         >
           <div className="flex items-start justify-between border-b border-base-content/10 pb-2.5">
             <div>
-              <div className="text-xs font-extrabold uppercase tracking-wider">
-                VIX Term Structure &amp; Smart-Money Credit
+              <div className="text-xs font-extrabold uppercase tracking-wider flex items-center gap-1">
+                <span>VIX Term Structure &amp; Smart-Money Credit</span>
+                <InfoTip text="VIX 9D (9 günlük korku) > VIX (30 gün) > VIX 3M (90 gün) olursa 'Backwardation' yani yakın tarihli panik var demektir. HYG ise riskli şirket tahvilleridir; büyük para borsadan önce tahvilden kaçar." />
               </div>
               <div className={`text-[11px] font-bold mt-0.5 ${LIGHT_STYLES[term.light]?.text}`}>
                 {term.state}
