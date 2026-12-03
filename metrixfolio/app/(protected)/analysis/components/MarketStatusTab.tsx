@@ -171,6 +171,8 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
     rotation = {},
     breadth = {},
     options_macro = {},
+    options_pricing = {},
+    top_detector = {},
     setups = {},
   } = statusData;
 
@@ -269,7 +271,7 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                 Risk Budget: <strong>{actionPlan.risk_per_trade || '—'}</strong>
               </div>
               <div className="text-[11px] opacity-55 mt-1">
-                Stop Rule: Close below <code className="text-cyan-400">EMA20 × 0.995</code> (-3% hard stop)
+                Stop Rule: <code className="text-cyan-400">2.0× ATR(14) EOD</code> (BE at +8%)
               </div>
             </div>
           </div>
@@ -436,6 +438,220 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
           </div>
         )}
       </div>
+
+      {/* 2B. EARLY WARNING MARKET TOP DETECTOR & OPTIONS PRICING / SKEW RADAR */}
+      {(top_detector?.score !== undefined || options_pricing?.verdict_badge) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* LEFT CARD: MARKET TOP DETECTOR (0-100) */}
+          {top_detector?.score !== undefined && (() => {
+            const score = Number(top_detector.score) || 0;
+            const tLight = top_detector.light || (score >= 80 ? 'red' : score >= 60 ? 'orange' : score >= 35 ? 'yellow' : 'green');
+            const badgeCls =
+              tLight === 'red'
+                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                : tLight === 'orange'
+                  ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
+                  : tLight === 'yellow'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+            const barCls =
+              tLight === 'red'
+                ? 'bg-rose-500'
+                : tLight === 'orange'
+                  ? 'bg-orange-500'
+                  : tLight === 'yellow'
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-500';
+            const borderCls =
+              tLight === 'red'
+                ? 'border-rose-500/35'
+                : tLight === 'orange'
+                  ? 'border-orange-500/35'
+                  : tLight === 'yellow'
+                    ? 'border-amber-500/30'
+                    : 'border-emerald-500/25';
+
+            return (
+              <div className={`bg-base-200/60 border ${borderCls} rounded-2xl p-4 space-y-3`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10 pb-2.5">
+                  <div>
+                    <h3 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                      <span>🚨</span>
+                      <span>Market Top Detector (Early Warning)</span>
+                    </h3>
+                    <p className="text-[11px] opacity-60">
+                      5 leading institutional sensors to spot distribution before indices break
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border tracking-wider ${badgeCls}`}>
+                      {top_detector.regime_label}
+                    </span>
+                    <span className="font-mono text-sm font-black px-2 py-0.5 rounded-lg bg-base-300 border border-base-content/10">
+                      {score}/100
+                    </span>
+                  </div>
+                </div>
+
+                {/* Risk Gauge Bar */}
+                <div className="space-y-1">
+                  <div className="w-full h-2 rounded-full bg-base-300 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${barCls}`}
+                      style={{ width: `${Math.min(100, Math.max(4, score))}%` }}
+                    />
+                  </div>
+                  <p className="text-xs opacity-80 leading-relaxed">{top_detector.action_summary}</p>
+                </div>
+
+                {/* 5 Leading Sensors List */}
+                <div className="space-y-1.5">
+                  {(top_detector.sensors || []).map((s: any) => {
+                    const dotCls =
+                      s.light === 'red'
+                        ? 'bg-rose-500'
+                        : s.light === 'yellow'
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-500';
+                    const ptsCls =
+                      s.light === 'red'
+                        ? 'text-rose-400'
+                        : s.light === 'yellow'
+                          ? 'text-amber-300'
+                          : 'text-emerald-400';
+                    return (
+                      <div
+                        key={s.id}
+                        title={s.detail}
+                        className="flex items-center justify-between gap-2 bg-base-300/60 border border-base-content/5 rounded-lg px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${dotCls}`} />
+                          <span className="font-semibold truncate">{s.label}</span>
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0 font-mono text-[11px]">
+                          <span className="opacity-80">{s.value}</span>
+                          <span className={`font-bold ${ptsCls}`}>
+                            +{s.points}/{s.max_points}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* RIGHT CARD: OPTIONS PRICING & PUT/CALL SKEW RADAR */}
+          {options_pricing?.verdict_badge && (() => {
+            const vColor = options_pricing.verdict_color || 'yellow';
+            const vBadgeCls =
+              vColor === 'green'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : vColor === 'blue'
+                  ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                  : vColor === 'orange'
+                    ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+
+            const statusPill = (st: string) => {
+              if (st === 'CHEAP') return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+              if (st === 'EXPENSIVE') return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+              return 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+            };
+
+            return (
+              <div className="bg-base-200/60 border border-base-300 rounded-2xl p-4 space-y-3 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10 pb-2.5">
+                    <div>
+                      <h3 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                        <span>🎯</span>
+                        <span>Options Pricing &amp; Put/Call Skew Radar</span>
+                      </h3>
+                      <p className="text-[11px] opacity-60">
+                        Live QQQ {options_pricing.qqq_dte ? `${options_pricing.qqq_dte} DTE (${options_pricing.qqq_exp})` : '30–45 DTE'} chain • Are Puts or Calls cheap?
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${statusPill(options_pricing.put_status)}`}>
+                        PUT: {options_pricing.put_status}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${statusPill(options_pricing.call_status)}`}>
+                        CALL: {options_pricing.call_status}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Verdict Callout */}
+                  <div className={`rounded-xl border px-3 py-2 ${vBadgeCls}`}>
+                    <div className="text-xs font-extrabold tracking-wide">{options_pricing.verdict_badge}</div>
+                    <p className="text-[11px] opacity-90 mt-0.5 leading-relaxed">{options_pricing.verdict_text}</p>
+                  </div>
+
+                  {/* 4 Key Options Pricing Metrics */}
+                  <div className="grid grid-cols-2 gap-2.5 text-xs font-mono">
+                    <div className="bg-base-300/60 border border-base-content/5 rounded-xl p-2.5">
+                      <div className="text-[10px] uppercase opacity-55">VIX IV Rank (1Y)</div>
+                      <div className="text-base font-black mt-0.5">
+                        {options_pricing.vix_ivr_1y !== null && options_pricing.vix_ivr_1y !== undefined
+                          ? `${options_pricing.vix_ivr_1y}%`
+                          : '—'}
+                      </div>
+                      <div className="text-[10px] opacity-60">
+                        IVP: {options_pricing.vix_ivp_1y ?? '—'}% • 1Y: {options_pricing.vix_low_1y ?? '—'}–{options_pricing.vix_high_1y ?? '—'}
+                      </div>
+                    </div>
+
+                    <div className="bg-base-300/60 border border-base-content/5 rounded-xl p-2.5">
+                      <div className="text-[10px] uppercase opacity-55">5% OTM Put/Call Skew</div>
+                      <div className="text-base font-black mt-0.5">
+                        {options_pricing.put_call_skew_ratio !== null && options_pricing.put_call_skew_ratio !== undefined
+                          ? `${options_pricing.put_call_skew_ratio}x`
+                          : '—'}
+                      </div>
+                      <div className="text-[10px] opacity-60">
+                        Put IV {options_pricing.qqq_otm_put_iv_pct ?? '—'}% vs Call {options_pricing.qqq_otm_call_iv_pct ?? '—'}%
+                      </div>
+                    </div>
+
+                    <div className="bg-base-300/60 border border-base-content/5 rounded-xl p-2.5">
+                      <div className="text-[10px] uppercase opacity-55">CBOE SKEW Index</div>
+                      <div
+                        className={`text-base font-black mt-0.5 ${
+                          (options_pricing.cboe_skew || 0) >= 145
+                            ? 'text-rose-400'
+                            : (options_pricing.cboe_skew || 0) >= 135
+                              ? 'text-amber-300'
+                              : 'text-emerald-400'
+                        }`}
+                      >
+                        {options_pricing.cboe_skew ?? '—'}
+                      </div>
+                      <div className="text-[10px] opacity-60">
+                        &gt;145 = institutional tail-risk hedging
+                      </div>
+                    </div>
+
+                    <div className="bg-base-300/60 border border-base-content/5 rounded-xl p-2.5">
+                      <div className="text-[10px] uppercase opacity-55">QQQ Put/Call Flow</div>
+                      <div className="text-base font-black mt-0.5">
+                        {options_pricing.pc_vol_ratio !== null && options_pricing.pc_vol_ratio !== undefined
+                          ? `${options_pricing.pc_vol_ratio}x Vol`
+                          : '—'}
+                      </div>
+                      <div className="text-[10px] opacity-60">
+                        OI Ratio: {options_pricing.pc_oi_ratio ?? '—'}x • ATM IV: {options_pricing.qqq_atm_iv_pct ?? '—'}%
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* 3. INTERNAL MARKET BREADTH & 1,609-STOCK WAVE BAROMETER */}
       <div className="bg-base-200/60 border border-base-300 rounded-2xl p-5 space-y-4">

@@ -50,10 +50,13 @@ MACRO_OPTION_TICKERS = [
     "^VIX",
     "^VIX9D",
     "^VIX3M",
+    "^SKEW",
     "HYG",
     "TLT",
     "^TNX",
     "DX-Y.NYB",
+    "XLY",
+    "XLP",
 ]
 
 
@@ -293,7 +296,7 @@ def fetch_live_market_and_options_data():
             last = float(pre_p)
             chg1d = ((last - hist_last) / hist_last) * 100.0 if hist_last else 0.0
         elif m_state == "POST" and post_p is not None and post_p > 0:
-            last = float(post_price)
+            last = float(post_p)
             chg1d = ((last - hist_last) / hist_last) * 100.0 if hist_last else 0.0
         elif reg_p is not None and reg_p > 0:
             last = float(reg_p)
@@ -403,7 +406,7 @@ def fetch_live_market_and_options_data():
         },
     }
 
-    return indices, rotation, options_macro
+    return indices, rotation, options_macro, data
 
 
 def compute_database_breadth_and_setups():
@@ -793,11 +796,453 @@ def compute_overall_regime(indices: dict, rotation: dict, breadth: dict, options
     }
 
 
+def compute_options_pricing_and_skew(data, indices: dict, options_macro: dict) -> dict:
+    """Computes 1Y VIX IV Rank/Percentile, CBOE SKEW, and live QQQ 30-45 DTE Put/Call Skew."""
+    # 1. VIX 1-Year IV Rank (IVR) & IV Percentile (IVP)
+    vix_ivr = None
+    vix_ivp = None
+    vix_low_1y = None
+    vix_high_1y = None
+    vix_val = options_macro.get("vix", {}).get("value")
+    try:
+        vix_closes = data["^VIX"]["Close"].dropna()
+        if len(vix_closes) >= 20:
+            vix_low_1y = float(vix_closes.min())
+            vix_high_1y = float(vix_closes.max())
+            cur_v = float(vix_val) if vix_val is not None else float(vix_closes.iloc[-1])
+            if vix_high_1y > vix_low_1y:
+                vix_ivr = round(((cur_v - vix_low_1y) / (vix_high_1y - vix_low_1y)) * 100.0, 1)
+                vix_ivr = max(0.0, min(100.0, vix_ivr))
+            vix_ivp = round(float((vix_closes < cur_v).mean() * 100.0), 1)
+    except Exception as e:
+        logger.warning(f"VIX IVR computation failed: {e}")
+
+    # 2. CBOE SKEW Index
+    cboe_skew = None
+    cboe_skew_5d_chg = None
+    try:
+        skew_closes = data["^SKEW"]["Close"].dropna()
+        if len(skew_closes) >= 1:
+            cboe_skew = round(float(skew_closes.iloc[-1]), 2)
+            if len(skew_closes) >= 6:
+                cboe_skew_5d_chg = round(float(skew_closes.iloc[-1] - skew_closes.iloc[-6]), 2)
+    except Exception as e:
+        logger.warning(f"CBOE SKEW fetch failed: {e}")
+
+    # 3. Live QQQ 30-45 DTE Options Chain (5% OTM Put IV vs 5% OTM Call IV + P/C Volume & OI)
+    qqq_spot = indices.get("QQQ", {}).get("price")
+    selected_exp = None
+    dte = None
+    atm_iv = None
+    otm_put_iv = None
+    otm_call_iv = None
+    put_call_skew_ratio = None
+    pc_vol_ratio = None
+    pc_oi_ratio = None
+
+    try:
+        qqq_ticker = yf.Ticker("QQQ")
+        exps = qqq_ticker.options or ()
+        today_dt = datetime.now(timezone.utc).date()
+        best_exp = None
+        best_diff = 9999
+        best_dte = None
+        for exp_str in exps:
+            try:
+                exp_dt = datetime.strptime(exp_str, "%Y-%m-%d").date()
+                cur_dte = (exp_dt - today_dt).days
+                if 20 <= cur_dte <= 65:
+                    diff = abs(cur_dte - 35)
+                    if diff < best_diff:
+                        best_diff = diff
+                        best_exp = exp_str
+                        best_dte = cur_dte
+            except Exception:
+                continue
+
+        if best_exp and qqq_spot and qqq_spot > 0:
+            selected_exp = best_exp
+            dte = best_dte
+            chain = qqq_ticker.option_chain(best_exp)
+            puts = chain.puts.copy()
+            calls = chain.calls.copy()
+
+            # Filter reasonable IVs (> 1% and < 200%)
+            valid_puts = puts[(puts["impliedVolatility"] > 0.01) & (puts["impliedVolatility"] < 2.0)].copy()
+            valid_calls = calls[(calls["impliedVolatility"] > 0.01) & (calls["impliedVolatility"] < 2.0)].copy()
+
+            if not valid_puts.empty and not valid_calls.empty:
+                # ATM IV (closest strike to spot)
+                atm_c_idx = (valid_calls["strike"] - qqq_spot).abs().idxmin()
+                atm_p_idx = (valid_puts["strike"] - qqq_spot).abs().idxmin()
+                atm_iv = round(
+                    ((float(valid_calls.loc[atm_c_idx, "impliedVolatility"]) + float(valid_puts.loc[atm_p_idx, "impliedVolatility"])) / 2.0) * 100.0,
+                    1,
+                )
+
+                # ~5% OTM Put (strike ~ 0.95 * spot) vs ~5% OTM Call (strike ~ 1.05 * spot)
+                put_target = qqq_spot * 0.95
+                call_target = qqq_spot * 1.05
+                otm_p_idx = (valid_puts["strike"] - put_target).abs().idxmin()
+                otm_c_idx = (valid_calls["strike"] - call_target).abs().idxmin()
+
+                p_iv = float(valid_puts.loc[otm_p_idx, "impliedVolatility"])
+                c_iv = float(valid_calls.loc[otm_c_idx, "impliedVolatility"])
+                otm_put_iv = round(p_iv * 100.0, 1)
+                otm_call_iv = round(c_iv * 100.0, 1)
+                if c_iv > 0:
+                    put_call_skew_ratio = round(p_iv / c_iv, 2)
+
+            # Put/Call Volume & Open Interest ratios
+            tot_put_vol = float(puts["volume"].fillna(0).sum())
+            tot_call_vol = float(calls["volume"].fillna(0).sum())
+            if tot_call_vol > 0:
+                pc_vol_ratio = round(tot_put_vol / tot_call_vol, 2)
+
+            tot_put_oi = float(puts["openInterest"].fillna(0).sum())
+            tot_call_oi = float(calls["openInterest"].fillna(0).sum())
+            if tot_call_oi > 0:
+                pc_oi_ratio = round(tot_put_oi / tot_call_oi, 2)
+    except Exception as e:
+        logger.warning(f"QQQ options chain skew computation failed: {e}")
+
+    # 4. Determine Put / Call Cheapness Status & Actionable Verdict
+    ivr = vix_ivr if vix_ivr is not None else 40.0
+    skew = put_call_skew_ratio if put_call_skew_ratio is not None else 1.15
+
+    # Put pricing status
+    if ivr <= 28.0 and skew <= 1.15:
+        put_status = "CHEAP"
+    elif ivr >= 55.0 or skew >= 1.28:
+        put_status = "EXPENSIVE"
+    else:
+        put_status = "FAIR"
+
+    # Call pricing status
+    if ivr <= 32.0 and skew >= 1.12:
+        call_status = "CHEAP"
+    elif ivr >= 60.0 and skew <= 1.08:
+        call_status = "EXPENSIVE"
+    else:
+        call_status = "FAIR"
+
+    if put_status == "CHEAP":
+        verdict_color = "green"
+        verdict_badge = "PUTS CHEAP — LOW-COST HEDGE WINDOW"
+        verdict_text = f"VIX IV Rank ({ivr}%) and QQQ Put/Call Skew ({skew}x) are low. Outright hedge puts or long calls are attractively priced."
+    elif put_status == "EXPENSIVE" and call_status == "CHEAP":
+        verdict_color = "blue"
+        verdict_badge = "PUTS RICH / CALLS RELATIVELY CHEAP"
+        verdict_text = f"Skew is elevated ({skew}x) — institutional demand inflated Put IV while Call IV stayed reasonable. Prefer Bear Put Spreads for hedges; long Calls/Call Spreads are well-priced."
+    elif put_status == "EXPENSIVE":
+        verdict_color = "orange"
+        verdict_badge = "PUTS EXPENSIVE — USE BEAR PUT SPREADS"
+        verdict_text = f"Options IV is rich (IVR {ivr}% | Skew {skew}x). Avoid buying naked OTM puts (IV crush risk); use defined-risk Bear Put Spreads or sell premium."
+    else:
+        verdict_color = "yellow"
+        verdict_badge = "BALANCED OPTIONS PRICING"
+        verdict_text = f"VIX IV Rank ({ivr}%) and Skew ({skew}x) are in normal range. Directional Debit Spreads or 45-60 DTE hedge spreads are well-balanced."
+
+    return {
+        "vix_ivr_1y": vix_ivr,
+        "vix_ivp_1y": vix_ivp,
+        "vix_low_1y": safe_round(vix_low_1y),
+        "vix_high_1y": safe_round(vix_high_1y),
+        "cboe_skew": cboe_skew,
+        "cboe_skew_5d_chg": cboe_skew_5d_chg,
+        "qqq_exp": selected_exp,
+        "qqq_dte": dte,
+        "qqq_atm_iv_pct": atm_iv,
+        "qqq_otm_put_iv_pct": otm_put_iv,
+        "qqq_otm_call_iv_pct": otm_call_iv,
+        "put_call_skew_ratio": put_call_skew_ratio,
+        "pc_vol_ratio": pc_vol_ratio,
+        "pc_oi_ratio": pc_oi_ratio,
+        "put_status": put_status,
+        "call_status": call_status,
+        "verdict_color": verdict_color,
+        "verdict_badge": verdict_badge,
+        "verdict_text": verdict_text,
+    }
+
+
+def compute_top_detector(data, indices: dict, breadth: dict, options_macro: dict, options_pricing: dict) -> dict:
+    """Computes 0-100 Early Warning Market Top / Distribution Risk Score from 5 leading sensors."""
+    sensors = []
+    total_risk = 0
+
+    # ── Sensor 1: O'Neil Distribution Days (25d) on SPY & QQQ (Max 25 pts) ──
+    def count_distribution_days(sym: str) -> int:
+        try:
+            df = data[sym].dropna(subset=["Close", "Volume"])
+            if len(df) < 27:
+                return 0
+            tail = df.tail(26)
+            closes = tail["Close"].values
+            vols = tail["Volume"].values
+            cnt = 0
+            for i in range(1, len(closes)):
+                if closes[i - 1] > 0:
+                    pct = (closes[i] - closes[i - 1]) / closes[i - 1]
+                    if pct <= -0.002 and vols[i] > vols[i - 1]:
+                        cnt += 1
+            return cnt
+        except Exception:
+            return 0
+
+    spy_dist = count_distribution_days("SPY")
+    qqq_dist = count_distribution_days("QQQ")
+    max_dist = max(spy_dist, qqq_dist)
+
+    if max_dist >= 6:
+        s1_pts, s1_light = 25, "red"
+    elif max_dist == 5:
+        s1_pts, s1_light = 20, "red"
+    elif max_dist == 4:
+        s1_pts, s1_light = 14, "yellow"
+    elif max_dist == 3:
+        s1_pts, s1_light = 8, "yellow"
+    else:
+        s1_pts, s1_light = 2, "green"
+    total_risk += s1_pts
+    sensors.append({
+        "id": "distribution_days",
+        "label": "O'Neil Distribution Days (25d)",
+        "value": f"SPY {spy_dist} / QQQ {qqq_dist}",
+        "points": s1_pts,
+        "max_points": 25,
+        "light": s1_light,
+        "detail": "High-volume down days (>= -0.2%) in last 25 sessions. 5+ signals institutional distribution.",
+    })
+
+    # ── Sensor 2: Institutional Defensive Rotation (XLY/XLP + HYG) (Max 20 pts) ──
+    xly_xlp_below_ema20 = False
+    xly_xlp_below_sma50 = False
+    xly_xlp_5d_pct = 0.0
+    try:
+        xly_c = data["XLY"]["Close"].dropna()
+        xlp_c = data["XLP"]["Close"].dropna()
+        common_idx = xly_c.index.intersection(xlp_c.index)
+        if len(common_idx) >= 50:
+            ratio = xly_c.loc[common_idx] / xlp_c.loc[common_idx]
+            r_ema20 = ratio.ewm(span=20, adjust=False).mean()
+            r_sma50 = ratio.rolling(50).mean()
+            cur_r = float(ratio.iloc[-1])
+            xly_xlp_below_ema20 = cur_r < float(r_ema20.iloc[-1])
+            xly_xlp_below_sma50 = cur_r < float(r_sma50.iloc[-1])
+            xly_xlp_5d_pct = round(((cur_r / float(ratio.iloc[-6])) - 1.0) * 100.0, 2) if len(ratio) >= 6 else 0.0
+    except Exception as e:
+        logger.warning(f"XLY/XLP rotation sensor failed: {e}")
+
+    hyg_light = options_macro.get("credit_hyg", {}).get("light", "yellow")
+    s2_pts = 0
+    if xly_xlp_below_sma50:
+        s2_pts += 10
+    elif xly_xlp_below_ema20:
+        s2_pts += 6
+    if hyg_light == "red":
+        s2_pts += 10
+    elif hyg_light == "yellow":
+        s2_pts += 5
+    s2_pts = min(20, s2_pts)
+    s2_light = "red" if s2_pts >= 14 else ("yellow" if s2_pts >= 6 else "green")
+    total_risk += s2_pts
+    sensors.append({
+        "id": "defensive_rotation",
+        "label": "Defensive Rotation (XLY/XLP & HYG)",
+        "value": f"XLY/XLP {xly_xlp_5d_pct:+.1f}% (5d) | HYG {hyg_light.upper()}",
+        "points": s2_pts,
+        "max_points": 20,
+        "light": s2_light,
+        "detail": "Smart money rotates from Discretionary (XLY) into Staples (XLP) & reduces High-Yield Credit (HYG) before tops.",
+    })
+
+    # ── Sensor 3: Breadth Divergence & 20D New Highs vs New Lows (Max 20 pts) ──
+    new_highs_20d = 0
+    new_lows_20d = 0
+    qqq_near_20d_high = False
+    try:
+        qqq_c = data["QQQ"]["Close"].dropna()
+        if len(qqq_c) >= 20:
+            qqq_20h = float(qqq_c.tail(20).max())
+            qqq_near_20d_high = ((qqq_20h - float(qqq_c.iloc[-1])) / qqq_20h) <= 0.035 if qqq_20h > 0 else False
+    except Exception:
+        pass
+
+    leader_total = 0
+    leader_broken = 0
+    try:
+        conn = psycopg2.connect(DB_URL)
+        try:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                # 20-day New Highs vs New Lows across universe
+                cur.execute("""
+                    WITH ranked AS (
+                        SELECT
+                            symbol, date, high, low, close,
+                            MAX(high) OVER (PARTITION BY symbol ORDER BY date ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS h20,
+                            MIN(low) OVER (PARTITION BY symbol ORDER BY date ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS l20,
+                            ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC) AS rn
+                        FROM candles
+                        WHERE date >= CURRENT_DATE - INTERVAL '45 days'
+                    )
+                    SELECT
+                        COUNT(*) FILTER (WHERE high >= h20 * 0.998) AS nh20,
+                        COUNT(*) FILTER (WHERE low <= l20 * 1.002) AS nl20
+                    FROM ranked
+                    WHERE rn = 1
+                """)
+                hl_row = cur.fetchone() or {}
+                new_highs_20d = int(hl_row.get("nh20") or 0)
+                new_lows_20d = int(hl_row.get("nl20") or 0)
+
+                # Leader Breakdown Canary: Qullamaggie candidates from last 5 trading days that lost EMA20/SMA50 today
+                cur.execute("""
+                    WITH recent_leaders AS (
+                        SELECT DISTINCT symbol
+                        FROM analysis_scores
+                        WHERE analysis_type = 'qullamaggie'
+                          AND status = 'candidate'
+                          AND as_of_date >= CURRENT_DATE - INTERVAL '10 days'
+                    ),
+                    latest_candles AS (
+                        SELECT DISTINCT ON (symbol) symbol, close, ema_20, sma_50
+                        FROM candles
+                        WHERE symbol IN (SELECT symbol FROM recent_leaders)
+                          AND date >= CURRENT_DATE - INTERVAL '10 days'
+                        ORDER BY symbol, date DESC
+                    )
+                    SELECT
+                        COUNT(*) AS tot,
+                        COUNT(*) FILTER (WHERE close < ema_20 OR close < sma_50) AS broken
+                    FROM latest_candles
+                    WHERE ema_20 IS NOT NULL AND sma_50 IS NOT NULL
+                """)
+                lb_row = cur.fetchone() or {}
+                leader_total = int(lb_row.get("tot") or 0)
+                leader_broken = int(lb_row.get("broken") or 0)
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"DB top detector queries failed: {e}")
+
+    delta_5d_e20 = float(breadth.get("delta_5d_ema20_pct") or 0.0)
+    pct_s50 = float(breadth.get("pct_above_sma50") or 50.0)
+    s3_pts = 0
+    if new_lows_20d > new_highs_20d:
+        s3_pts += 10
+    elif new_lows_20d > new_highs_20d * 0.65:
+        s3_pts += 5
+    if qqq_near_20d_high and delta_5d_e20 < -3.0:
+        s3_pts += 10  # Classic hollow rally divergence!
+    elif pct_s50 < 45.0:
+        s3_pts += 8
+    elif delta_5d_e20 < -5.0:
+        s3_pts += 6
+    s3_pts = min(20, s3_pts)
+    s3_light = "red" if s3_pts >= 14 else ("yellow" if s3_pts >= 6 else "green")
+    total_risk += s3_pts
+    sensors.append({
+        "id": "breadth_divergence",
+        "label": "Breadth & 20D Highs/Lows",
+        "value": f"{new_highs_20d} NH / {new_lows_20d} NL",
+        "points": s3_pts,
+        "max_points": 20,
+        "light": s3_light,
+        "detail": "Checks if rally is hollow (QQQ near highs while universe loses breadth or 20D lows exceed 20D highs).",
+    })
+
+    # ── Sensor 4: Leader Breakdown Canary (Max 15 pts) ──
+    leader_broken_pct = round((leader_broken / leader_total) * 100.0, 1) if leader_total > 0 else 0.0
+    if leader_broken_pct >= 35.0:
+        s4_pts, s4_light = 15, "red"
+    elif leader_broken_pct >= 20.0:
+        s4_pts, s4_light = 10, "yellow"
+    elif leader_broken_pct >= 12.0:
+        s4_pts, s4_light = 5, "yellow"
+    else:
+        s4_pts, s4_light = 0, "green"
+    total_risk += s4_pts
+    sensors.append({
+        "id": "leader_breakdown",
+        "label": "Leader Breakdown Canary",
+        "value": f"{leader_broken}/{leader_total} ({leader_broken_pct}%)",
+        "points": s4_pts,
+        "max_points": 15,
+        "light": s4_light,
+        "detail": "% of recent Qullamaggie candidates closing below EMA20/SMA50. Market leaders break before indices.",
+    })
+
+    # ── Sensor 5: Fear Structure (CBOE SKEW & VIX9D/VIX) (Max 20 pts) ──
+    cboe_skew = options_pricing.get("cboe_skew")
+    vix9d_ratio = options_macro.get("term_structure", {}).get("vix9d_to_vix_ratio")
+    s5_pts = 0
+    if cboe_skew is not None:
+        if cboe_skew >= 150.0:
+            s5_pts += 12
+        elif cboe_skew >= 142.0:
+            s5_pts += 8
+        elif cboe_skew >= 135.0:
+            s5_pts += 4
+    if vix9d_ratio is not None:
+        if vix9d_ratio >= 1.0:
+            s5_pts += 8
+        elif vix9d_ratio >= 0.96:
+            s5_pts += 4
+    s5_pts = min(20, s5_pts)
+    s5_light = "red" if s5_pts >= 14 else ("yellow" if s5_pts >= 6 else "green")
+    total_risk += s5_pts
+    skew_str = f"SKEW {cboe_skew:.0f}" if cboe_skew is not None else "SKEW —"
+    v9_str = f"VIX9D/VIX {vix9d_ratio:.2f}" if vix9d_ratio is not None else "VIX9D/VIX —"
+    sensors.append({
+        "id": "fear_structure",
+        "label": "Tail-Risk (SKEW & VIX9D/VIX)",
+        "value": f"{skew_str} | {v9_str}",
+        "points": s5_pts,
+        "max_points": 20,
+        "light": s5_light,
+        "detail": "CBOE SKEW > 145 shows institutional crash-put demand; VIX9D/VIX > 1.0 signals near-term stress.",
+    })
+
+    total_risk = max(0, min(100, int(round(total_risk))))
+    if total_risk >= 80:
+        light = "red"
+        regime_label = "DISTRIBUTION / TOP CONFIRMED"
+        action_summary = "High institutional distribution across multiple leading sensors. Preserve cash, tighten stops, and keep hedges active."
+    elif total_risk >= 60:
+        light = "orange"
+        regime_label = "ELEVATED TOP RISK"
+        action_summary = "Multiple early-warning cracks appearing beneath the surface. Lock partial gains, avoid new B-tier entries, and consider QQQ hedge."
+    elif total_risk >= 35:
+        light = "yellow"
+        regime_label = "EARLY FATIGUE / WATCHFUL"
+        action_summary = "Some early caution signs (rotation or tail-risk hedging). Stay selective with A+ setups and honor stops strictly."
+    else:
+        light = "green"
+        regime_label = "LOW TOP RISK (HEALTHY)"
+        action_summary = "Leading institutional sensors show low distribution pressure. Trend continuation remains favored."
+
+    return {
+        "score": total_risk,
+        "light": light,
+        "regime_label": regime_label,
+        "action_summary": action_summary,
+        "spy_dist_days": spy_dist,
+        "qqq_dist_days": qqq_dist,
+        "new_highs_20d": new_highs_20d,
+        "new_lows_20d": new_lows_20d,
+        "leader_broken_pct": leader_broken_pct,
+        "sensors": sensors,
+    }
+
+
 def generate_market_status_payload() -> dict:
     t0 = time.time()
-    indices, rotation, options_macro = fetch_live_market_and_options_data()
+    indices, rotation, options_macro, raw_data = fetch_live_market_and_options_data()
     breadth, setups = compute_database_breadth_and_setups()
     regime = compute_overall_regime(indices, rotation, breadth, options_macro)
+    options_pricing = compute_options_pricing_and_skew(raw_data, indices, options_macro)
+    top_detector = compute_top_detector(raw_data, indices, breadth, options_macro, options_pricing)
 
     elapsed = round(time.time() - t0, 2)
     return {
@@ -809,6 +1254,8 @@ def generate_market_status_payload() -> dict:
         "rotation": rotation,
         "breadth": breadth,
         "options_macro": options_macro,
+        "options_pricing": options_pricing,
+        "top_detector": top_detector,
         "setups": setups,
     }
 

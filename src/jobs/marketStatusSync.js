@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { logger, dbLogger } from '../utils/logger.js';
 import { getDb, initFirebase } from '../services/firebase.js';
+import { sendPublicTelegram } from '../services/telegram.js';
 
 const pythonEnv = path.resolve(process.cwd(), 'python/.venv/bin/python');
 const scriptPath = path.resolve(process.cwd(), 'python/jobs/market_status_job.py');
@@ -108,8 +109,44 @@ export async function runMarketStatusSync({ syncFirebase = true } = {}) {
                 updated_at: new Date(),
               });
             logger.info(
-              `[MarketStatusSync] Synced screener/market_status to Firebase (${payload.regime?.overall_light?.toUpperCase()} — Score ${payload.regime?.composite_score})`
+              `[MarketStatusSync] Synced screener/market_status to Firebase (${payload.regime?.overall_light?.toUpperCase()} — Score ${payload.regime?.composite_score} | TopRisk ${payload.top_detector?.score ?? '-'})`
             );
+
+            // Auto-alert Public Telegram when Top Risk crosses >= 65 or >= 80 (once per day per tier)
+            const topRisk = payload.top_detector;
+            const optP = payload.options_pricing;
+            if (topRisk && typeof topRisk.score === 'number' && topRisk.score >= 65) {
+              try {
+                const todayKey = new Date().toISOString().slice(0, 10);
+                const levelTag = topRisk.score >= 80 ? '80' : '65';
+                const stateRef = firestore.collection('screener').doc('guardian_state');
+                const stateSnap = await stateRef.get();
+                const stateData = stateSnap.exists ? stateSnap.data() : {};
+                const sentKey = `top_risk_${levelTag}_${todayKey}`;
+
+                if (!stateData[sentKey]) {
+                  const activeSensors = (topRisk.sensors || [])
+                    .filter((s) => s.light === 'red' || s.light === 'yellow')
+                    .map((s) => `• ${s.label}: <b>${s.value}</b> (${s.points}/${s.max_points})`)
+                    .join('\n');
+                  const optLine = optP?.verdict_badge
+                    ? `\n🎯 Opsiyon Durumu: <b>${optP.verdict_badge}</b> (IVR: ${optP.vix_ivr_1y ?? '-'}% | Skew: ${optP.put_call_skew_ratio ?? '-'}x)`
+                    : '';
+                  const emoji = topRisk.score >= 80 ? '🔴' : '🟠';
+                  const msg =
+                    `${emoji} <b>[PİYASA TEPE DEDEKTÖRÜ: ${topRisk.score}/100]</b>\n` +
+                    `Durum: <b>${topRisk.regime_label}</b>\n\n` +
+                    `${activeSensors}${optLine}\n\n` +
+                    `<i>${topRisk.action_summary}</i>`;
+                  const ok = await sendPublicTelegram(msg);
+                  if (ok) {
+                    await stateRef.set({ [sentKey]: new Date().toISOString() }, { merge: true });
+                  }
+                }
+              } catch (tgErr) {
+                logger.warn(`[MarketStatusSync] Top Risk Telegram alert failed: ${tgErr.message}`);
+              }
+            }
           }
         } catch (fbErr) {
           logger.error(`[MarketStatusSync] Firebase sync error: ${fbErr.message}`);
