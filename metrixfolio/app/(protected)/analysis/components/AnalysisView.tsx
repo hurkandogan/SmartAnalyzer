@@ -144,8 +144,8 @@ export default function AnalysisView({
     setAssets(initialAssets);
   }, [initialAssets]);
 
-  // Top Tabs: 'status' (Market Status) | 'active' (Qullamaggie) | 'early_surf' (Early Surf) | 'dropped' | 'trades'
-  const [activeTab, setActiveTab] = useState<'status' | 'active' | 'early_surf' | 'dropped' | 'trades'>('status');
+  // Top Tabs: 'status' (Market Status) | 'active' (Qullamaggie) | 'early_surf' (Early Surf) | 'episodic_pivot' (Post-EP) | 'dropped' | 'trades'
+  const [activeTab, setActiveTab] = useState<'status' | 'active' | 'early_surf' | 'episodic_pivot' | 'dropped' | 'trades'>('status');
 
   // Filter & Sort State (Default: newest_wave so new analyses appear at top, older ones at bottom)
   const [searchQuery, setSearchQuery] = useState('');
@@ -371,9 +371,24 @@ export default function AnalysisView({
 
   // ── CONVICTION HELPER & FILTER / SORT ASSETS ──────────────────
   const isEarlySurfTab = activeTab === 'early_surf';
+  const isEpTab = activeTab === 'episodic_pivot';
 
-  const getSetupConviction = (asset: any, earlySurfMode: boolean) => {
-    const setup = earlySurfMode ? asset?.analysis?.early_surf : asset?.analysis?.qullamaggie;
+  const getSetupForMode = (asset: any, mode: 'qullamaggie' | 'early_surf' | 'episodic_pivot') => {
+    if (mode === 'early_surf') return asset?.analysis?.early_surf;
+    if (mode === 'episodic_pivot') return asset?.analysis?.episodic_pivot;
+    return asset?.analysis?.qullamaggie;
+  };
+
+  const currentMode: 'qullamaggie' | 'early_surf' | 'episodic_pivot' = isEarlySurfTab
+    ? 'early_surf'
+    : isEpTab
+      ? 'episodic_pivot'
+      : 'qullamaggie';
+
+  const getSetupConviction = (asset: any, mode: boolean | 'qullamaggie' | 'early_surf' | 'episodic_pivot') => {
+    const resolvedMode =
+      typeof mode === 'boolean' ? (mode ? 'early_surf' : 'qullamaggie') : mode;
+    const setup = getSetupForMode(asset, resolvedMode);
     if (!setup) return { score: 0, tier: 'C', breakdown: null, tags: [] };
     if (setup.conviction && typeof setup.conviction.score === 'number') {
       return setup.conviction;
@@ -404,6 +419,7 @@ export default function AnalysisView({
       .filter((asset) => {
         const qullamaggie = asset.analysis?.qullamaggie;
         const earlySurf = asset.analysis?.early_surf;
+        const epSetup = asset.analysis?.episodic_pivot;
         const fundamentals = asset.analysis?.fundamentals;
 
         if (isEarlySurfTab) {
@@ -411,6 +427,13 @@ export default function AnalysisView({
           const esScore = Number(earlySurf.score) || 0;
           const esStatus = earlySurf.status;
           if (esStatus === 'no_setup' || (esStatus !== 'candidate' && esStatus !== 'watch') || esScore <= 0) {
+            return false;
+          }
+        } else if (isEpTab) {
+          if (!epSetup) return false;
+          const epScore = Number(epSetup.score) || 0;
+          const epStatus = epSetup.status;
+          if (epStatus === 'no_setup' || (epStatus !== 'candidate' && epStatus !== 'watch') || epScore <= 0) {
             return false;
           }
         } else {
@@ -445,9 +468,9 @@ export default function AnalysisView({
           if (!sym.includes(query) && !sector.includes(query)) return false;
         }
 
-        const conv = getSetupConviction(asset, isEarlySurfTab);
+        const conv = getSetupConviction(asset, currentMode);
 
-        if (!isEarlySurfTab && qullaFilter !== 'all') {
+        if (!isEarlySurfTab && !isEpTab && qullaFilter !== 'all') {
           if (!qullamaggie) return false;
           const qScore = Number(qullamaggie.score) || 0;
           const qStatus = qullamaggie.status;
@@ -537,20 +560,20 @@ export default function AnalysisView({
         if (sortBy === 'symbol_asc') return (a.symbol || '').localeCompare(b.symbol || '');
         return 0;
       });
-  }, [assets, isEarlySurfTab, searchQuery, qullaFilter, earlySurfFilter, fundFilter, sortBy, onlyMyOpenTrades, openPositionsBySymbol]);
+  }, [assets, isEarlySurfTab, isEpTab, currentMode, searchQuery, qullaFilter, earlySurfFilter, fundFilter, sortBy, onlyMyOpenTrades, openPositionsBySymbol]);
 
   // Top 3 Trigger Candidates for the active tab (Active today, highest Conviction Score)
   const topConvictionPicks = useMemo(() => {
     return assets
       .filter((asset) => {
-        const s = isEarlySurfTab ? asset.analysis?.early_surf : asset.analysis?.qullamaggie;
+        const s = getSetupForMode(asset, currentMode);
         if (!s || (s.status !== 'candidate' && s.status !== 'watch') || Number(s.score) <= 0) return false;
         return (s.lifecycle_status || 'active') === 'active';
       })
       .map((asset) => ({
         asset,
-        setup: isEarlySurfTab ? asset.analysis?.early_surf : asset.analysis?.qullamaggie,
-        conviction: getSetupConviction(asset, isEarlySurfTab),
+        setup: getSetupForMode(asset, currentMode),
+        conviction: getSetupConviction(asset, currentMode),
       }))
       .sort((a, b) => {
         const aCand = a.setup?.status === 'candidate' ? 1 : 0;
@@ -560,7 +583,7 @@ export default function AnalysisView({
         return (Number(b.setup?.score) || 0) - (Number(a.setup?.score) || 0);
       })
       .slice(0, 3);
-  }, [assets, isEarlySurfTab]);
+  }, [assets, currentMode]);
 
   const isFiltered =
     searchQuery.trim() !== '' ||
@@ -596,6 +619,9 @@ export default function AnalysisView({
     let esTotal = 0;
     let esAPlus = 0;
     let esATier = 0;
+    let epTotal = 0;
+    let epCandidate = 0;
+    let epAPlus = 0;
 
     for (const a of assets) {
       const q = a.analysis?.qullamaggie;
@@ -622,6 +648,13 @@ export default function AnalysisView({
         if (es.lifecycle_status === 'paused') esPaused++;
         else esActiveToday++;
       }
+      const ep = a.analysis?.episodic_pivot;
+      if (ep && (Number(ep.score) || 0) > 0) {
+        epTotal++;
+        const epConv = getSetupConviction(a, 'episodic_pivot');
+        if (epConv.tier === 'A+') epAPlus++;
+        if (ep.status === 'candidate') epCandidate++;
+      }
     }
     return {
       candidate,
@@ -639,12 +672,15 @@ export default function AnalysisView({
       esTotal,
       esAPlus,
       esATier,
+      epTotal,
+      epCandidate,
+      epAPlus,
     };
   }, [assets]);
 
   // ── HANDLERS FOR POSITIONS & NOTES ────────────────────────────
   const handleOpenTradeModal = (asset: any) => {
-    const q = isEarlySurfTab ? asset.analysis?.early_surf : asset.analysis?.qullamaggie;
+    const q = getSetupForMode(asset, currentMode);
     let reasons: any = {};
     try {
       if (q?.reason) reasons = typeof q.reason === 'string' ? JSON.parse(q.reason) : q.reason;
@@ -966,6 +1002,19 @@ export default function AnalysisView({
 
           <button
             type="button"
+            onClick={() => setActiveTab('episodic_pivot')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'episodic_pivot'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'opacity-70 hover:opacity-100'
+            }`}
+          >
+            <span className="text-sm leading-none">💥</span>
+            <span>Episodic Pivots ({counts.epTotal})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('dropped')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'dropped'
@@ -1003,9 +1052,9 @@ export default function AnalysisView({
       )}
 
       {/* ════════════════════════════════════════════════════════════════
-          TAB 1 & 2: QULLAMAGGIE SETUPS & EARLY SURF SETUPS
+          TAB 1, 2 & 3: QULLAMAGGIE, EARLY SURF & EPISODIC PIVOT SETUPS
          ════════════════════════════════════════════════════════════════ */}
-      {(activeTab === 'active' || activeTab === 'early_surf') && (
+      {(activeTab === 'active' || activeTab === 'early_surf' || activeTab === 'episodic_pivot') && (
         <>
           {/* ── FILTER & SORT CONTROL BAR ── */}
           <div className="bg-base-200/60 backdrop-blur-md rounded-2xl border border-base-300 p-3.5 shadow-sm space-y-3">
@@ -1358,17 +1407,18 @@ export default function AnalysisView({
           {/* ── COMPACT HIGH-DENSITY STOCK ROWS ── */}
           <div className="flex flex-col gap-3">
             {filteredAssets.map((asset) => {
-              const currentSetup = isEarlySurfTab ? asset.analysis?.early_surf : asset.analysis?.qullamaggie;
+              const currentSetup = getSetupForMode(asset, currentMode);
               const qullamaggie = asset.analysis?.qullamaggie;
               const earlySurf = asset.analysis?.early_surf;
+              const epSetup = asset.analysis?.episodic_pivot;
               const fundamentals = asset.analysis?.fundamentals;
               if (!currentSetup && !fundamentals) return null;
 
-              const conv = getSetupConviction(asset, isEarlySurfTab);
+              const conv = getSetupConviction(asset, currentMode);
               const convStyle = getConvictionStyle(conv.tier);
 
               const isCandidate = currentSetup?.status === 'candidate';
-              const isUpgraded = !isEarlySurfTab && isAssetUpgraded(qullamaggie);
+              const isUpgraded = !isEarlySurfTab && !isEpTab && isAssetUpgraded(qullamaggie);
               const upgradeDate = qullamaggie?.upgrade_date || null;
               const isPaused = currentSetup?.lifecycle_status === 'paused';
               const pausedDays = Number(currentSetup?.paused_days) || 0;
@@ -1706,8 +1756,80 @@ export default function AnalysisView({
                       </div>
                     )}
 
+                    {/* Episodic Pivot (Post-EP) Setup Breakdown */}
+                    {isEpTab && epSetup && (() => {
+                      let epReasons: any = {};
+                      try {
+                        if (epSetup?.reason) {
+                          epReasons = typeof epSetup.reason === 'string' ? JSON.parse(epSetup.reason) : epSetup.reason;
+                        }
+                      } catch {}
+                      const m = epReasons.metrics || {};
+                      const tp = epReasons.trade_params || {};
+                      return (
+                        <div className="bg-amber-500/[0.05] rounded-lg border border-amber-500/30 p-2.5 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold uppercase opacity-85 border-b border-amber-500/20 pb-1">
+                            <span className="text-amber-400 font-black flex items-center gap-1.5">
+                              <span>💥</span> Episodic Pivot (Post-EP)
+                              {epReasons.is_earnings_ep && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[10px] text-amber-300">
+                                  📊 Earnings EP
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-mono text-amber-300">
+                              EP Day: <b>{epReasons.ep_date || '—'}</b> (D+{epReasons.days_since_ep ?? 0})
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 text-[11px]">
+                            <div className="flex justify-between sm:justify-start sm:gap-1.5">
+                              <span className="opacity-60">Gap / Move:</span>
+                              <span className="font-mono font-bold text-emerald-400">
+                                +{m.gap_pct ?? '—'}% / +{m.day_move_pct ?? '—'}%
+                              </span>
+                            </div>
+                            <div className="flex justify-between sm:justify-start sm:gap-1.5">
+                              <span className="opacity-60">EP RVOL:</span>
+                              <span className="font-mono font-bold text-amber-300">{m.ep_rvol ?? '—'}x</span>
+                            </div>
+                            <div className="flex justify-between sm:justify-start sm:gap-1.5">
+                              <span className="opacity-60">Prior 3M Base:</span>
+                              <span className="font-mono font-semibold">
+                                {m.prior_3m_ret_pct !== undefined ? `${m.prior_3m_ret_pct > 0 ? '+' : ''}${m.prior_3m_ret_pct}%` : '—'}
+                              </span>
+                            </div>
+                            <div className="flex justify-between sm:justify-start sm:gap-1.5">
+                              <span className="opacity-60">Close Pos:</span>
+                              <span className="font-mono font-semibold">{m.closing_pos_pct ?? '—'}%</span>
+                            </div>
+                            <div className="flex justify-between sm:justify-start sm:gap-1.5">
+                              <span className="opacity-60">Pivot High:</span>
+                              <span className="font-mono font-semibold">${m.ep_high ?? '—'}</span>
+                            </div>
+                            <div className="flex justify-between sm:justify-start sm:gap-1.5">
+                              <span className="opacity-60">EP Low Stop:</span>
+                              <span className="font-mono text-error font-semibold">
+                                ${tp.suggested_stop?.toFixed(2) ?? epSetup.suggested_stop?.toFixed(2) ?? '—'}
+                              </span>
+                            </div>
+                            <div className="flex justify-between sm:justify-start sm:gap-1.5">
+                              <span className="opacity-60">Risk %:</span>
+                              <span className="font-mono font-bold text-emerald-400">
+                                -{tp.risk_pct ?? epSetup.risk_pct ?? '—'}%
+                              </span>
+                            </div>
+                            <div className="flex justify-between sm:justify-start sm:gap-1.5">
+                              <span className="opacity-60">ADR 20D:</span>
+                              <span className="font-mono">{m.adr20 ? `${m.adr20}%` : '—'}</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* Qullamaggie Compact Details List */}
-                    {!isEarlySurfTab && qullamaggie && (
+                    {!isEarlySurfTab && !isEpTab && qullamaggie && (
                       <div className="bg-base-200/40 rounded-lg border border-base-300/70 p-2.5 space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold uppercase opacity-75 border-b border-base-300/60 pb-1">
                           <span className="text-primary">Qullamaggie Setup Breakdown</span>

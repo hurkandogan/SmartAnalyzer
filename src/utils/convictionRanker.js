@@ -207,6 +207,74 @@ export function computeConviction({
     if (r.surf_phase === 'phase_2_bridge_cross' || effFundScore >= 55) catRaw += 3;
     if (udVol >= 1.25 || revGrowth >= 0.15 || hasNetCash || upgradedToCandidate) catRaw += 3;
     catalystRsPts = clamp(catRaw, 0, 15);
+  } else if (analysisType === 'episodic_pivot') {
+    const m = r.metrics || {};
+    const b = r.breakdown || {};
+    const tp = r.trade_params || {};
+
+    // Pillar 2: Volatility / ADR (max 20)
+    adrPct = Number(m.adr20 ?? r.adr_pct ?? 0);
+    if (adrPct >= 4.0 && adrPct <= 10.5) {
+      adrPts = 20;
+      tags.push(`⚡ ${adrPct.toFixed(1)}% ADR`);
+    } else if ((adrPct >= 2.8 && adrPct < 4.0) || (adrPct > 10.5 && adrPct <= 14.0)) {
+      adrPts = 16;
+      tags.push(`⚡ ${adrPct.toFixed(1)}% ADR`);
+    } else if (adrPct >= 2.0) {
+      adrPts = 12;
+    } else {
+      adrPts = 7;
+    }
+
+    // Pillar 3: Shock Volume, Neglected Base & Closing Power (max 25)
+    const shockVol = Number(b.shock_volume || 0);
+    const neglected = Number(b.neglected_base || 0);
+    const closeTight = Number(b.closing_tightness || 0);
+    let tvRaw = Math.round(((shockVol + neglected + closeTight) / 70) * 21);
+    if (Number(m.ep_rvol || 0) >= 3.5) {
+      tvRaw += 2;
+      tags.push(`💥 +${Number(m.day_move_pct || 0).toFixed(0)}% (${Number(m.ep_rvol || 0).toFixed(1)}x Vol)`);
+    }
+    if (Number(m.prior_3m_ret_pct ?? 99) <= 20) {
+      tvRaw += 2;
+      tags.push('🧲 Neglected Base');
+    }
+    tightnessVolPts = clamp(tvRaw, 0, 25);
+
+    // Pillar 4: EP Low Stop Distance & R:R (max 20)
+    suggestedStop = Number(tp.suggested_stop || r.suggested_stop || 0) || null;
+    if (!suggestedStop && curPrice > 0) {
+      suggestedStop = Number((curPrice * 0.91).toFixed(2));
+    }
+    riskPct =
+      Number(tp.risk_pct || r.risk_pct || 0) ||
+      (curPrice > 0 && suggestedStop ? Number((((curPrice - suggestedStop) / curPrice) * 100).toFixed(2)) : 9.0);
+    stopToAdr = adrPct > 0 ? Number((riskPct / adrPct).toFixed(2)) : 1.5;
+
+    if (riskPct <= 8.5) {
+      riskRewardPts = 20;
+      tags.push(`🛡️ -${riskPct.toFixed(1)}% EP Low Stop`);
+    } else if (riskPct <= 12.0) {
+      riskRewardPts = 16;
+      tags.push(`🛡️ -${riskPct.toFixed(1)}% EP Low Stop`);
+    } else if (riskPct <= 15.0) {
+      riskRewardPts = 12;
+    } else {
+      riskRewardPts = 7;
+    }
+
+    // Pillar 5: Catalyst (Earnings) & Fundamentals (max 15)
+    let catRaw = 6;
+    if (r.is_earnings_ep) {
+      catRaw += 5;
+      tags.push('📊 Earnings EP');
+    }
+    const effFundScore = Number(fundScore || r.fundamentals?.fund_score || 0);
+    const revGrowth = Number(fr.revenue_growth ?? r.fundamentals?.rev_growth ?? 0);
+    const hasNetCash = Boolean(fr.has_net_cash || r.fundamentals?.has_net_cash);
+    if (effFundScore >= 50 || revGrowth >= 0.15) catRaw += 4;
+    else if (effFundScore >= 30 || hasNetCash) catRaw += 2;
+    catalystRsPts = clamp(catRaw, 0, 15);
   } else {
     // QULLAMAGGIE BREAKOUT / FLAG CONVICTION
     adrPct = Number(r.adr_pct || 0);
