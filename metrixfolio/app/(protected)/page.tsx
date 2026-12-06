@@ -8,6 +8,7 @@ import { useIBKRSync } from '@/hooks/useIBKRSync';
 import { CategoryCards } from '@/components/dashboard/CategoryCards';
 import { AssetAllocationChart } from '@/components/dashboard/AssetAllocationChart';
 import { MacroCalendar } from '@/components/dashboard/MacroCalendar';
+import { BudgetPulseWidget } from '@/components/dashboard/BudgetPulseWidget';
 
 import { useAuth } from '@/context/AuthProvider';
 import { useEffect, useState } from 'react';
@@ -154,8 +155,9 @@ export default function Dashboard() {
               />
             )}
           </div>
-          <div className="lg:col-span-1">
+          <div className="lg:col-span-1 flex flex-col gap-6">
             <MacroCalendar />
+            <BudgetPulseWidget />
           </div>
         </div>
 

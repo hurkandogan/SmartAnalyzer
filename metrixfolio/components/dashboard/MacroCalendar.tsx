@@ -108,73 +108,75 @@ export function MacroCalendar() {
     return (
       <div
         key={`${ev.title}-${ev.date}-${i}`}
-        className={`flex items-center p-3 rounded-xl border transition-all ${
+        className={`flex flex-col gap-1 px-2.5 py-1.5 rounded-lg border transition-all ${
           isSuperlist
-            ? 'bg-warning/10 border-warning/40 shadow-sm'
-            : 'bg-base-200/50 border-base-content/5'
+            ? 'bg-warning/10 border-warning/35 hover:bg-warning/15'
+            : 'bg-base-200/50 border-base-content/5 hover:bg-base-200'
         }`}
       >
-        <div
-          className={`flex flex-col items-center justify-center w-16 h-16 rounded-xl shrink-0 ${
-            isSuperlist
-              ? 'bg-warning/20 text-warning'
-              : badgeColor === 'badge-error'
-              ? 'bg-error/10 text-error'
-              : 'bg-base-300/50 text-base-content/70'
-          }`}
-        >
-          <span className="text-xs uppercase font-bold opacity-80">{dayName}</span>
-          <span className="text-2xl font-black">{dayNum}</span>
-        </div>
-
-        <div className="ml-4 flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <h3 className="font-bold text-base truncate">{ev.title}</h3>
-            {isSuperlist && <span className="text-warning text-sm shrink-0">⭐</span>}
-          </div>
-          <div className="flex items-center gap-2 mt-1">
-            <span className="badge badge-sm badge-outline opacity-80">{timeStr}</span>
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <span
-              className={`badge badge-sm ${
+              className={`px-1.5 py-0.5 rounded text-[10px] uppercase font-mono font-bold shrink-0 ${
+                isSuperlist
+                  ? 'bg-warning/25 text-warning'
+                  : badgeColor === 'badge-error'
+                  ? 'bg-error/15 text-error'
+                  : 'bg-base-300/70 text-base-content/75'
+              }`}
+            >
+              {dayName} {dayNum}
+            </span>
+
+            <h3 className="font-bold text-xs sm:text-sm truncate" title={ev.title}>
+              {ev.title}
+            </h3>
+            {isSuperlist && <span className="text-warning text-xs shrink-0">⭐</span>}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-[10px] font-mono opacity-60">{timeStr}</span>
+            <span
+              className={`badge badge-xs ${
                 isSuperlist ? 'badge-warning font-bold' : `${badgeColor} badge-outline`
               }`}
             >
               {badgeLabel}
             </span>
           </div>
-
-          {hasDetails && (
-            <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs bg-base-300/30 p-2 rounded-lg w-fit border border-base-content/5">
-              {ev.actual && (
-                <div>
-                  <span className="opacity-60 mr-1">Actual:</span>
-                  <span className="font-bold text-primary">{ev.actual}</span>
-                </div>
-              )}
-              {estimateVal && (
-                <div>
-                  <span className="opacity-60 mr-1">{ev.type === 'macro' ? 'Forecast:' : 'Est:'}</span>
-                  <span className="font-bold">{estimateVal}</span>
-                </div>
-              )}
-              {priorVal && (
-                <div>
-                  <span className="opacity-60 mr-1">Prior:</span>
-                  <span className="font-bold">{priorVal}</span>
-                </div>
-              )}
-            </div>
-          )}
         </div>
+
+        {hasDetails && (
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-1 text-[10px] opacity-80 font-mono">
+            {ev.actual && (
+              <span>
+                <span className="opacity-60">Act:</span>{' '}
+                <strong className="text-primary">{ev.actual}</strong>
+              </span>
+            )}
+            {estimateVal && (
+              <span>
+                <span className="opacity-60">{ev.type === 'macro' ? 'Fcst:' : 'Est:'}</span>{' '}
+                <strong>{estimateVal}</strong>
+              </span>
+            )}
+            {priorVal && (
+              <span>
+                <span className="opacity-60">Prev:</span>{' '}
+                <strong>{priorVal}</strong>
+              </span>
+            )}
+          </div>
+        )}
       </div>
     );
   };
 
   return (
-    <div className="card bg-base-100 shadow-xl h-full max-h-[800px] flex flex-col">
-      <div className="card-body p-6 flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
-          <h2 className="card-title text-xl flex items-center gap-2">
+    <div className="card bg-base-100 shadow-xl max-h-[430px] flex flex-col">
+      <div className="card-body p-4 flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between gap-2 mb-2 shrink-0">
+          <h2 className="font-extrabold text-base flex items-center gap-2">
             <span>📅</span> Upcoming Events
           </h2>
           {filter !== 'ALL' && (
@@ -242,11 +244,11 @@ export function MacroCalendar() {
             No events found in this category.
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto pr-2 flex flex-col gap-6">
+          <div className="flex-1 overflow-y-auto pr-1.5 flex flex-col gap-3.5">
             {/* 1. Important Macro Events First */}
             {(filter === 'ALL' || filter === 'IMPORTANT') && macroEvents.length > 0 && (
-              <div className="flex flex-col gap-3">
-                <h3 className="font-bold text-sm text-error uppercase tracking-wider sticky top-0 bg-base-100 z-10 py-1 flex items-center gap-1.5">
+              <div className="flex flex-col gap-1.5">
+                <h3 className="font-bold text-xs text-error uppercase tracking-wider sticky top-0 bg-base-100 z-10 py-0.5 flex items-center gap-1.5">
                   <span>🔴</span> Important Macro Events
                 </h3>
                 {macroEvents.map((ev, i) => renderEvent(ev, i, 'badge-error', 'High Impact'))}
@@ -255,20 +257,20 @@ export function MacroCalendar() {
 
             {/* 2. Superlist Earnings Second */}
             {(filter === 'ALL' || filter === 'SUPERLIST') && superlistEarnings.length > 0 && (
-              <div className="flex flex-col gap-3">
-                <h3 className="font-bold text-sm text-warning uppercase tracking-wider sticky top-0 bg-base-100 z-10 py-1 flex items-center gap-1.5">
+              <div className="flex flex-col gap-1.5">
+                <h3 className="font-bold text-xs text-warning uppercase tracking-wider sticky top-0 bg-base-100 z-10 py-0.5 flex items-center gap-1.5">
                   <span>⭐</span> Superlist Earnings
                 </h3>
                 {superlistEarnings.map((ev, i) =>
-                  renderEvent(ev, i, 'badge-warning', 'Superlist Earnings', true)
+                  renderEvent(ev, i, 'badge-warning', 'Superlist', true)
                 )}
               </div>
             )}
 
             {/* 3. Other Earnings Third */}
             {(filter === 'ALL' || filter === 'OTHERS') && regularEarnings.length > 0 && (
-              <div className="flex flex-col gap-3">
-                <h3 className="font-bold text-sm text-base-content/60 uppercase tracking-wider sticky top-0 bg-base-100 z-10 py-1 flex items-center gap-1.5">
+              <div className="flex flex-col gap-1.5">
+                <h3 className="font-bold text-xs text-base-content/60 uppercase tracking-wider sticky top-0 bg-base-100 z-10 py-0.5 flex items-center gap-1.5">
                   <span>📊</span> Other Earnings
                 </h3>
                 {regularEarnings.map((ev, i) => renderEvent(ev, i, 'badge-ghost', 'Earnings'))}
