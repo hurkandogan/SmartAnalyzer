@@ -93,6 +93,8 @@ def analyze_index_series(df: pd.DataFrame, meta: dict, ticker_info: dict = None)
 
     ema10_s = closes.ewm(span=10, adjust=False).mean()
     ema20_s = closes.ewm(span=20, adjust=False).mean()
+    ema50_s = closes.ewm(span=50, adjust=False).mean()
+    ema200_s = closes.ewm(span=200, adjust=False).mean()
     sma50_s = closes.rolling(50).mean()
     sma200_s = closes.rolling(200).mean()
 
@@ -131,6 +133,8 @@ def analyze_index_series(df: pd.DataFrame, meta: dict, ticker_info: dict = None)
 
     ema10 = float(ema10_s.iloc[-1])
     ema20 = float(ema20_s.iloc[-1])
+    ema50 = float(ema50_s.iloc[-1]) if not np.isnan(ema50_s.iloc[-1]) else ema20
+    ema200 = float(ema200_s.iloc[-1]) if not np.isnan(ema200_s.iloc[-1]) else ema50
     sma50 = float(sma50_s.iloc[-1]) if not np.isnan(sma50_s.iloc[-1]) else ema20
     sma200 = float(sma200_s.iloc[-1]) if len(closes) >= 200 and not np.isnan(sma200_s.iloc[-1]) else sma50
 
@@ -144,6 +148,8 @@ def analyze_index_series(df: pd.DataFrame, meta: dict, ticker_info: dict = None)
 
     above_ema10 = price > ema10
     above_ema20 = price > ema20
+    above_ema50 = price > ema50
+    above_ema200 = price > ema200
     above_sma50 = price > sma50
     above_sma200 = price > sma200
     ema10_gt_ema20 = ema10 > ema20
@@ -151,6 +157,8 @@ def analyze_index_series(df: pd.DataFrame, meta: dict, ticker_info: dict = None)
 
     dist_ema10_pct = ((price - ema10) / ema10) * 100.0
     dist_ema20_pct = ((price - ema20) / ema20) * 100.0
+    dist_ema50_pct = ((price - ema50) / ema50) * 100.0
+    dist_ema200_pct = ((price - ema200) / ema200) * 100.0
     dist_sma50_pct = ((price - sma50) / sma50) * 100.0
     dist_sma200_pct = ((price - sma200) / sma200) * 100.0
 
@@ -195,6 +203,8 @@ def analyze_index_series(df: pd.DataFrame, meta: dict, ticker_info: dict = None)
         "change_5d_pct": safe_round(change_5d_pct),
         "ema10": safe_round(ema10),
         "ema20": safe_round(ema20),
+        "ema50": safe_round(ema50),
+        "ema200": safe_round(ema200),
         "sma50": safe_round(sma50),
         "sma200": safe_round(sma200),
         "ema10_slope_pct": safe_round(ema10_slope_pct),
@@ -202,10 +212,14 @@ def analyze_index_series(df: pd.DataFrame, meta: dict, ticker_info: dict = None)
         "sma50_slope_pct": safe_round(sma50_slope_pct),
         "dist_ema10_pct": safe_round(dist_ema10_pct),
         "dist_ema20_pct": safe_round(dist_ema20_pct),
+        "dist_ema50_pct": safe_round(dist_ema50_pct),
+        "dist_ema200_pct": safe_round(dist_ema200_pct),
         "dist_sma50_pct": safe_round(dist_sma50_pct),
         "dist_sma200_pct": safe_round(dist_sma200_pct),
         "above_ema10": bool(above_ema10),
         "above_ema20": bool(above_ema20),
+        "above_ema50": bool(above_ema50),
+        "above_ema200": bool(above_ema200),
         "above_sma50": bool(above_sma50),
         "above_sma200": bool(above_sma200),
         "ema10_gt_ema20": bool(ema10_gt_ema20),

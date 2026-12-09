@@ -442,12 +442,25 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
                   </div>
                 </div>
 
-                {/* 4 Moving Average Traffic Lights */}
-                <div className="flex flex-col gap-1.5">
-                  <MaLightPill label="EMA 10" value={idx.ema10} distPct={idx.dist_ema10_pct} isAbove={idx.above_ema10} />
-                  <MaLightPill label="EMA 20" value={idx.ema20} distPct={idx.dist_ema20_pct} isAbove={idx.above_ema20} />
-                  <MaLightPill label="SMA 50" value={idx.sma50} distPct={idx.dist_sma50_pct} isAbove={idx.above_sma50} />
-                  <MaLightPill label="SMA 200" value={idx.sma200} distPct={idx.dist_sma200_pct} isAbove={idx.above_sma200} />
+                {/* Moving Average Traffic Lights — Split into EMA Stack & SMA Benchmarks */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-col gap-1">
+                    <div className="text-[10px] uppercase tracking-wider font-extrabold opacity-45 px-0.5">
+                      EMA Stack
+                    </div>
+                    <MaLightPill label="EMA 10" value={idx.ema10} distPct={idx.dist_ema10_pct} isAbove={idx.above_ema10} />
+                    <MaLightPill label="EMA 20" value={idx.ema20} distPct={idx.dist_ema20_pct} isAbove={idx.above_ema20} />
+                    <MaLightPill label="EMA 50" value={idx.ema50} distPct={idx.dist_ema50_pct} isAbove={idx.above_ema50} />
+                    <MaLightPill label="EMA 200" value={idx.ema200} distPct={idx.dist_ema200_pct} isAbove={idx.above_ema200} />
+                  </div>
+
+                  <div className="flex flex-col gap-1 pt-2 border-t border-base-content/10">
+                    <div className="text-[10px] uppercase tracking-wider font-extrabold opacity-45 px-0.5">
+                      SMA Benchmarks
+                    </div>
+                    <MaLightPill label="SMA 50" value={idx.sma50} distPct={idx.dist_sma50_pct} isAbove={idx.above_sma50} />
+                    <MaLightPill label="SMA 200" value={idx.sma200} distPct={idx.dist_sma200_pct} isAbove={idx.above_sma200} />
+                  </div>
                 </div>
 
                 {/* Surf Structure Footer */}
