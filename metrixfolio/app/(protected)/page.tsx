@@ -2,19 +2,17 @@
 
 import { StatCards } from '@/components/dashboard/StatCards';
 import { HistoricalPerformance } from '@/components/dashboard/HistoricalPerformance';
-import { GoalTable } from '@/components/dashboard/GoalTable';
 import { usePortfolio } from '@/hooks/usePortfolio';
 import { useIBKRSync } from '@/hooks/useIBKRSync';
 import { CategoryCards } from '@/components/dashboard/CategoryCards';
-import { AssetAllocationChart } from '@/components/dashboard/AssetAllocationChart';
 import { MacroCalendar } from '@/components/dashboard/MacroCalendar';
 import { BudgetPulseWidget } from '@/components/dashboard/BudgetPulseWidget';
+import { PortfolioInsightsTabs } from '@/components/dashboard/PortfolioInsightsTabs';
 
 import { useAuth } from '@/context/AuthProvider';
 import { useEffect, useState } from 'react';
 import { getUserPreferenceAction, saveUserPreferenceAction } from '@/actions/user';
 
-import { HeatmapTabs } from '@/components/dashboard/HeatmapTabs';
 import { AccountSummaryWidget } from '@/components/dashboard/AccountSummaryWidget';
 
 export default function Dashboard() {
@@ -161,15 +159,11 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {portfolio?.total_value && assets.length > 0 ? (
-          <AssetAllocationChart assets={assets} totalValue={portfolio.total_value} />
-        ) : null}
-
-        <HeatmapTabs assets={assets} />
-
-        <div className="w-full">
-          <GoalTable selectedCurrency={dashboardCurrency} currentValue={portfolio?.total_value || 0} />
-        </div>
+        <PortfolioInsightsTabs
+          assets={assets}
+          totalValue={portfolio?.total_value || 0}
+          selectedCurrency={dashboardCurrency}
+        />
       </div>
     </>
   );
