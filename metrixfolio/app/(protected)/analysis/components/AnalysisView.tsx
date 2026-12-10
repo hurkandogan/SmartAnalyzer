@@ -35,7 +35,7 @@ import {
   addStockNoteAction,
   deleteStockNoteAction,
 } from '@/actions/analysis';
-import MarketStatusTab from './MarketStatusTab';
+import MarketStatusTab, { SectorFilterSelection } from './MarketStatusTab';
 
 function formatShortDate(dateStr?: string): string {
   if (!dateStr) return '—';
@@ -146,6 +146,8 @@ export default function AnalysisView({
 
   // Top Tabs: 'status' (Market Status) | 'active' (Qullamaggie) | 'early_surf' (Early Surf) | 'episodic_pivot' (Post-EP) | 'dropped' | 'trades'
   const [activeTab, setActiveTab] = useState<'status' | 'active' | 'early_surf' | 'episodic_pivot' | 'dropped' | 'trades'>('status');
+  const [statusSubTab, setStatusSubTab] = useState<'overview' | 'sectors' | 'internals'>('overview');
+  const [selectedSectorFilter, setSelectedSectorFilter] = useState<SectorFilterSelection | null>(null);
 
   // Filter & Sort State (Default: newest_wave so new analyses appear at top, older ones at bottom)
   const [searchQuery, setSearchQuery] = useState('');
@@ -223,6 +225,14 @@ export default function AnalysisView({
 
   // Copy feedback
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
+
+  // Compact vs Expanded stock cards (default: compact 2-row cards for easy scanning)
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
+  const [expandAllCards, setExpandAllCards] = useState<boolean>(false);
+
+  const toggleCardExpand = (symbol: string) => {
+    setExpandedCards((prev) => ({ ...prev, [symbol]: !prev[symbol] }));
+  };
 
   // Fetch user portfolio value, risk limit, and swing positions
   useEffect(() => {
@@ -449,6 +459,27 @@ export default function AnalysisView({
           return false;
         }
 
+        if (selectedSectorFilter && selectedSectorFilter.keywords.length > 0) {
+          let fundReasonsSec: any = {};
+          try {
+            if (fundamentals?.reason) {
+              fundReasonsSec =
+                typeof fundamentals.reason === 'string' ? JSON.parse(fundamentals.reason) : fundamentals.reason;
+            }
+          } catch {}
+          const assetSec = String(
+            qullamaggie?.sector ||
+              earlySurf?.sector ||
+              epSetup?.sector ||
+              asset.analysis?.sector ||
+              fundReasonsSec.sector ||
+              ''
+          ).toLowerCase();
+          if (!assetSec || !selectedSectorFilter.keywords.some((kw) => assetSec.includes(kw.toLowerCase()))) {
+            return false;
+          }
+        }
+
         if (searchQuery.trim()) {
           const query = searchQuery.trim().toLowerCase();
           const sym = (asset.symbol || '').toLowerCase();
@@ -560,7 +591,7 @@ export default function AnalysisView({
         if (sortBy === 'symbol_asc') return (a.symbol || '').localeCompare(b.symbol || '');
         return 0;
       });
-  }, [assets, isEarlySurfTab, isEpTab, currentMode, searchQuery, qullaFilter, earlySurfFilter, fundFilter, sortBy, onlyMyOpenTrades, openPositionsBySymbol]);
+  }, [assets, isEarlySurfTab, isEpTab, currentMode, searchQuery, selectedSectorFilter, qullaFilter, earlySurfFilter, fundFilter, sortBy, onlyMyOpenTrades, openPositionsBySymbol]);
 
   // Top 3 Trigger Candidates for the active tab (Active today, highest Conviction Score)
   const topConvictionPicks = useMemo(() => {
@@ -585,8 +616,23 @@ export default function AnalysisView({
       .slice(0, 3);
   }, [assets, currentMode]);
 
+  const topTabSectors = useMemo(() => {
+    const countsBySec = new Map<string, number>();
+    for (const a of assets) {
+      const s = getSetupForMode(a, currentMode);
+      if (!s || (s.status !== 'candidate' && s.status !== 'watch') || Number(s.score) <= 0) continue;
+      const sec = s.sector || a.analysis?.sector || '';
+      if (!sec || sec === 'Unknown') continue;
+      countsBySec.set(sec, (countsBySec.get(sec) || 0) + 1);
+    }
+    return [...countsBySec.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 7);
+  }, [assets, currentMode]);
+
   const isFiltered =
     searchQuery.trim() !== '' ||
+    selectedSectorFilter !== null ||
     (!isEarlySurfTab && qullaFilter !== 'all') ||
     (isEarlySurfTab && earlySurfFilter !== 'all') ||
     fundFilter !== 'all' ||
@@ -594,6 +640,7 @@ export default function AnalysisView({
 
   const resetFilters = () => {
     setSearchQuery('');
+    setSelectedSectorFilter(null);
     setQullaFilter('all');
     setEarlySurfFilter('all');
     setFundFilter('all');
@@ -1047,7 +1094,14 @@ export default function AnalysisView({
       {activeTab === 'status' && (
         <MarketStatusTab
           initialStatus={initialMarketStatus}
+          assets={assets}
+          subTab={statusSubTab}
+          onSubTabChange={setStatusSubTab}
           onNavigateTab={(t) => setActiveTab(t)}
+          onSelectSector={(sel) => {
+            setSelectedSectorFilter(sel);
+            setActiveTab('active');
+          }}
         />
       )}
 
@@ -1268,8 +1322,80 @@ export default function AnalysisView({
                   <option value="perf_1w_desc">1W Return (High &rarr; Low)</option>
                   <option value="symbol_asc">Symbol (A &rarr; Z)</option>
                 </select>
+                <button
+                  type="button"
+                  onClick={() => setExpandAllCards((v) => !v)}
+                  className={`btn btn-xs rounded-lg font-bold ${
+                    expandAllCards ? 'btn-primary' : 'btn-ghost border border-base-300'
+                  }`}
+                  title="Toggle compact 2-row cards vs full technical/fundamental breakdown"
+                >
+                  {expandAllCards ? 'Compact All ▴' : 'Expand All ▾'}
+                </button>
               </div>
             </div>
+
+            {/* Active Sector Filter Banner (from Sector Rotation or Hot Sectors) */}
+            {selectedSectorFilter && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-primary/15 border border-primary/35 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-extrabold text-primary">
+                    🔥 Filtered by Sector: {selectedSectorFilter.label}
+                  </span>
+                  <span className="font-mono opacity-75">({filteredAssets.length} matching setups)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusSubTab('sectors');
+                      setActiveTab('status');
+                    }}
+                    className="btn btn-xs btn-ghost border border-primary/30 text-primary"
+                  >
+                    ← Back to Sector Rotation
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSectorFilter(null)}
+                    className="btn btn-xs btn-error btn-outline"
+                  >
+                    ✕ Clear Sector
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Hot Sectors Quick-Filter Pill Strip */}
+            {topTabSectors.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-base-300/60">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-55 mr-1">
+                  🔥 Hot Sectors:
+                </span>
+                {topTabSectors.map(([secName, cnt]) => {
+                  const isActiveSec =
+                    selectedSectorFilter?.label.toLowerCase() === secName.toLowerCase();
+                  return (
+                    <button
+                      key={secName}
+                      type="button"
+                      onClick={() =>
+                        setSelectedSectorFilter(
+                          isActiveSec ? null : { label: secName, keywords: [secName.toLowerCase()] }
+                        )
+                      }
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                        isActiveSec
+                          ? 'bg-primary text-primary-content border-primary shadow-sm'
+                          : 'bg-base-100/80 hover:bg-base-300 border-base-300 opacity-85 hover:opacity-100'
+                      }`}
+                    >
+                      {secName} <span className="opacity-65 font-mono">({cnt})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* ── TODAY'S TOP 3 A+ CONVICTION TRIGGER SPOTLIGHT BANNER ── */}
@@ -1632,9 +1758,38 @@ export default function AnalysisView({
                         <FiMessageSquare className="w-3 h-3" />
                         <span>Note {stockNotes.length > 0 ? `(${stockNotes.length})` : ''}</span>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleCardExpand(asset.symbol)}
+                        className={`btn btn-xs rounded-lg font-bold ${
+                          expandAllCards || expandedCards[asset.symbol]
+                            ? 'btn-neutral'
+                            : 'btn-ghost border border-base-300'
+                        }`}
+                      >
+                        {expandAllCards || expandedCards[asset.symbol] ? 'Hide ▴' : 'Details ▾'}
+                      </button>
                     </div>
                   </div>
 
+                  {/* ── COMPACT TAGS & STOP SUMMARY ROW (ALWAYS VISIBLE) ── */}
+                  {Array.isArray(conv.tags) && conv.tags.length > 0 && !(expandAllCards || expandedCards[asset.symbol]) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      {conv.tags.slice(0, 5).map((tag: string, tIdx: number) => (
+                        <span
+                          key={tIdx}
+                          className="px-1.5 py-0.5 rounded bg-base-200/80 border border-base-300 font-semibold"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* ── EXPANDED DETAILS (5-PILLAR + TECHNICAL + FUNDAMENTAL) ── */}
+                  {(expandAllCards || expandedCards[asset.symbol]) && (
+                    <>
                   {/* ── 5-PILLAR CONVICTION BREAKDOWN STRIP ── */}
                   {conv.breakdown && (
                     <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-base-200/60 border border-base-300/80 text-[11px]">
@@ -1949,6 +2104,8 @@ export default function AnalysisView({
                       </div>
                     )}
                   </div>
+                    </>
+                  )}
 
                   {/* ── ROW 3: USER'S OPEN SWING POSITION STRIP (IF OPEN) ── */}
                   {symbolOpenPositions.map((pos) => {

@@ -183,12 +183,44 @@ function MaLightPill({
   );
 }
 
-interface MarketStatusTabProps {
-  initialStatus: any;
-  onNavigateTab?: (tab: 'active' | 'early_surf') => void;
+export interface SectorFilterSelection {
+  label: string;
+  keywords: string[];
 }
 
-export default function MarketStatusTab({ initialStatus, onNavigateTab }: MarketStatusTabProps) {
+const ETF_SECTOR_KEYWORDS: Record<string, string[]> = {
+  XLK: ['software', 'computer', 'semiconductor', 'electronic', 'office/business'],
+  SMH: ['semiconductor'],
+  XLC: ['internet', 'media', 'telecommunication'],
+  XLY: ['retail', 'auto', 'entertainment', 'leisure', 'home builder', 'lodging', 'apparel', 'toys'],
+  XLF: ['bank', 'finan', 'insurance', 'savings', 'private equity', 'investment'],
+  XLI: ['aerospace', 'machinery', 'engineering', 'transport', 'commercial services', 'airline', 'building', 'electrical', 'hand/machine', 'environmental'],
+  XLV: ['healthcare', 'pharma', 'biotech'],
+  XBI: ['biotech'],
+  XLE: ['oil', 'gas', 'energy', 'pipeline', 'coal'],
+  XLP: ['food', 'beverage', 'cosmetic', 'household', 'agriculture'],
+  XLU: ['electric', 'water', 'gas'],
+  XLB: ['mining', 'chemical', 'iron', 'steel', 'metal', 'forest', 'packaging'],
+  XLRE: ['reit', 'real estate'],
+};
+
+interface MarketStatusTabProps {
+  initialStatus: any;
+  assets?: any[];
+  subTab: 'overview' | 'sectors' | 'internals';
+  onSubTabChange: (t: 'overview' | 'sectors' | 'internals') => void;
+  onNavigateTab?: (tab: 'active' | 'early_surf') => void;
+  onSelectSector?: (selection: SectorFilterSelection) => void;
+}
+
+export default function MarketStatusTab({
+  initialStatus,
+  assets = [],
+  subTab,
+  onSubTabChange,
+  onNavigateTab,
+  onSelectSector,
+}: MarketStatusTabProps) {
   const [statusData, setStatusData] = useState<any>(initialStatus);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -226,6 +258,7 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
   const {
     regime = {},
     indices = {},
+    sector_etfs = [],
     rotation = {},
     breadth = {},
     options_macro = {},
@@ -241,9 +274,45 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
 
   const indexOrder = ['QQQ', 'SPY', 'RSP', 'IWM'];
   const history14d: any[] = breadth.history_14d || [];
-  const sectors: any[] = breadth.sector_breadth || [];
+  // Sort internal sectors strictly Best -> Worst (pct_above_ema20 DESC, then delta_5d_ema20_pct DESC, then bull_surf_pct DESC)
+  const sectors: any[] = [...(breadth.sector_breadth || [])].sort((a, b) => {
+    const e20Diff = (Number(b.pct_above_ema20) || 0) - (Number(a.pct_above_ema20) || 0);
+    if (e20Diff !== 0) return e20Diff;
+    const d5Diff = (Number(b.delta_5d_ema20_pct) || 0) - (Number(a.delta_5d_ema20_pct) || 0);
+    if (d5Diff !== 0) return d5Diff;
+    return (Number(b.bull_surf_pct) || 0) - (Number(a.bull_surf_pct) || 0);
+  });
+  const sectorEtfs: any[] = Array.isArray(sector_etfs) ? sector_etfs : [];
   const topSectors = sectors.slice(0, 5);
   const bottomSectors = [...sectors].reverse().slice(0, 5);
+  const heatingSectors = [...sectors]
+    .sort((a, b) => (Number(b.delta_5d_ema20_pct) || 0) - (Number(a.delta_5d_ema20_pct) || 0))
+    .slice(0, 4);
+  const coolingSectors = [...sectors]
+    .sort((a, b) => (Number(a.delta_5d_ema20_pct) || 0) - (Number(b.delta_5d_ema20_pct) || 0))
+    .slice(0, 4);
+
+  // Helper to count how many active setups in `assets` match a given list of sector keywords
+  const countMatchingSetups = (keywords: string[]) => {
+    if (!assets.length || !keywords.length) return 0;
+    const kws = keywords.map((k) => k.toLowerCase());
+    let cnt = 0;
+    for (const a of assets) {
+      const q = a?.analysis?.qullamaggie;
+      const es = a?.analysis?.early_surf;
+      const ep = a?.analysis?.episodic_pivot;
+      const hasAny =
+        (q && Number(q.score) > 0 && (q.status === 'candidate' || q.status === 'watch')) ||
+        (es && Number(es.score) > 0 && (es.status === 'candidate' || es.status === 'watch')) ||
+        (ep && Number(ep.score) > 0 && (ep.status === 'candidate' || ep.status === 'watch'));
+      if (!hasAny) continue;
+      const sec = String(
+        q?.sector || es?.sector || ep?.sector || a?.analysis?.sector || ''
+      ).toLowerCase();
+      if (sec && kws.some((kw) => sec.includes(kw))) cnt++;
+    }
+    return cnt;
+  };
 
   const vix = options_macro.vix || {};
   const term = options_macro.term_structure || {};
@@ -252,112 +321,116 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
 
   return (
     <div className="space-y-5">
-      {/* 1. MASTER REGIME BANNER & TRAFFIC LIGHT */}
-      <div className={`rounded-2xl border ${style.border} ${style.bg} p-5 shadow-sm`}>
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-base-content/10 pb-4">
-          <div className="flex flex-wrap items-center gap-4">
-            <TrafficLightHousing activeLight={overallLight} size="lg" />
+      {/* 1. COMPACT MASTER REGIME BAR + 3 SUB-TABS */}
+      <div className={`rounded-2xl border ${style.border} ${style.bg} p-4 shadow-sm space-y-3`}>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3.5">
+            <TrafficLightHousing activeLight={overallLight} size="md" />
             <div>
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold border tracking-wider ${style.badge}`}>
                   {regime.regime_title || style.label}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-lg bg-base-300/80 border border-base-content/10 text-xs font-mono">
-                  Composite Score: <strong className={style.text}>{regime.composite_score ?? '—'}/100</strong>
+                <span className="px-2 py-0.5 rounded-lg bg-base-300/80 border border-base-content/10 text-xs font-mono">
+                  Health: <strong className={style.text}>{regime.composite_score ?? '—'}/100</strong>
                 </span>
-                <span className="text-xs opacity-50 font-mono">
-                  Candle Base: {statusData.latest_candle_date || '—'} • Synced:{' '}
-                  {statusData.generated_at ? new Date(statusData.generated_at).toLocaleTimeString() : '—'}
+                {top_detector?.score !== undefined && (
+                  <span className="px-2 py-0.5 rounded-lg bg-base-300/80 border border-base-content/10 text-xs font-mono">
+                    🚨 Top Risk:{' '}
+                    <strong
+                      className={
+                        top_detector.score >= 80
+                          ? 'text-rose-400'
+                          : top_detector.score >= 60
+                            ? 'text-orange-400'
+                            : top_detector.score >= 35
+                              ? 'text-amber-300'
+                              : 'text-emerald-400'
+                      }
+                    >
+                      {top_detector.score}/100
+                    </strong>
+                  </span>
+                )}
+                {options_pricing?.put_status && (
+                  <span className="px-2 py-0.5 rounded-lg bg-base-300/80 border border-base-content/10 text-xs font-mono">
+                    🎯 PUT: <strong>{options_pricing.put_status}</strong> • CALL: <strong>{options_pricing.call_status}</strong>
+                  </span>
+                )}
+                <span className="px-2 py-0.5 rounded-lg bg-base-300/80 border border-base-content/10 text-xs font-mono">
+                  📊 &gt;EMA20: <strong>{breadth.pct_above_ema20 ?? '—'}%</strong>
                 </span>
               </div>
-              <p className="text-sm opacity-90 font-medium mt-1.5 max-w-4xl">{regime.headline}</p>
+              <p className="text-xs opacity-80 mt-1 max-w-4xl">
+                {regime.headline} • <strong className={style.text}>{actionPlan.max_positions}</strong> ({actionPlan.risk_per_trade})
+              </p>
             </div>
           </div>
+
+          <div className="flex items-center gap-2 self-start lg:self-center shrink-0">
+            <span className="text-[11px] opacity-50 font-mono hidden sm:inline">
+              {statusData.latest_candle_date || '—'}
+            </span>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="btn btn-xs bg-base-200 hover:bg-base-300 border border-base-content/15 gap-1.5"
+            >
+              <FiRefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin text-primary' : 'text-emerald-400'}`} />
+              <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 3 Clean Sub-Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-base-content/10">
+          <button
+            type="button"
+            onClick={() => onSubTabChange('overview')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              subTab === 'overview'
+                ? 'bg-primary text-primary-content shadow-sm'
+                : 'bg-base-200/70 hover:bg-base-200 opacity-80 hover:opacity-100'
+            }`}
+          >
+            <span>🧭</span>
+            <span>Endeksler &amp; Tepe Riski</span>
+          </button>
 
           <button
             type="button"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="btn btn-sm bg-base-200 hover:bg-base-300 border border-base-content/15 gap-2 self-start lg:self-center"
+            onClick={() => onSubTabChange('sectors')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              subTab === 'sectors'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-base-200/70 hover:bg-base-200 opacity-80 hover:opacity-100'
+            }`}
           >
-            <FiRefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-primary' : 'text-emerald-400'}`} />
-            <span>{refreshing ? 'Refreshing...' : 'Refresh Status'}</span>
+            <span>🔥</span>
+            <span>Sektör Rotasyonu ({sectorEtfs.length} ETF • {sectors.length} Sektör)</span>
           </button>
-        </div>
 
-        {/* 3 Pillar Score Strip + Action Plan Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
-          <div className="bg-base-200/80 border border-base-300 rounded-xl p-3 flex flex-col justify-between">
-            <div className="text-[11px] font-bold uppercase tracking-wider opacity-50">
-              3-Pillar Health Breakdown
-            </div>
-            <div className="flex flex-col gap-1.5 mt-2 text-xs font-mono">
-              <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                <span className="opacity-70 truncate" title="QQQ / SPY / RSP / IWM">
-                  1. Index Trend (ETFs):
-                </span>
-                <strong className="shrink-0">
-                  {pillars.index_trend_score ?? 0} / {pillars.index_trend_max ?? 40}
-                </strong>
-              </div>
-              <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                <span className="opacity-70 truncate">
-                  2. Internal Breadth ({breadth.total_stocks || 1609}):
-                </span>
-                <strong className="shrink-0">
-                  {pillars.breadth_score ?? 0} / {pillars.breadth_max ?? 35}
-                </strong>
-              </div>
-              <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                <span className="opacity-70 truncate">
-                  3. Volatility &amp; Credit:
-                </span>
-                <strong className="shrink-0">
-                  {pillars.vol_credit_score ?? 0} / {pillars.vol_credit_max ?? 25}
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-base-200/80 border border-base-300 rounded-xl p-3 flex flex-col justify-between">
-            <div className="text-[11px] font-bold uppercase tracking-wider opacity-50">
-              Recommended Position Sizing
-            </div>
-            <div className="mt-1.5">
-              <div className={`text-base font-extrabold ${style.text}`}>{actionPlan.max_positions || '—'}</div>
-              <div className="text-xs opacity-80 font-mono mt-0.5">
-                Risk Budget: <strong>{actionPlan.risk_per_trade || '—'}</strong>
-              </div>
-              <div className="text-[11px] opacity-55 mt-1">
-                Stop Rule: <code className="text-cyan-400">2.0× ATR(14) EOD</code> (BE at +8%)
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-base-200/80 border border-base-300 rounded-xl p-3 flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">
-                Swing Trading Playbook
-              </span>
-              <FiZap className="w-3.5 h-3.5 text-indigo-400" />
-            </div>
-            <p className="text-xs opacity-85 leading-relaxed mt-1.5">{actionPlan.swing_playbook}</p>
-          </div>
-
-          <div className="bg-base-200/80 border border-base-300 rounded-xl p-3 flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                Options Desk Playbook
-              </span>
-              <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/30 text-[10px] font-mono font-bold text-amber-300">
-                {actionPlan.options_mode_badge}
-              </span>
-            </div>
-            <p className="text-xs opacity-85 leading-relaxed mt-1.5">{actionPlan.options_playbook}</p>
-          </div>
+          <button
+            type="button"
+            onClick={() => onSubTabChange('internals')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              subTab === 'internals'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'bg-base-200/70 hover:bg-base-200 opacity-80 hover:opacity-100'
+            }`}
+          >
+            <span>⚙️</span>
+            <span>Breadth &amp; Makro Detay</span>
+          </button>
         </div>
       </div>
 
+      {/* ════════════════════════════════════════════════════════════════
+          SUB-TAB 1: ENDEKSLER, TEPE DEDEKTÖRÜ & OPSİYON SKEW
+         ════════════════════════════════════════════════════════════════ */}
+      {subTab === 'overview' && (
+        <div className="space-y-4">
       {/* 2. LIVE BENCHMARK INDICES (QQQ, SPY, RSP, IWM) + EQUAL-WEIGHT ROTATION */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -738,7 +811,303 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
           })()}
         </div>
       )}
+        </div>
+      )}
 
+      {/* ════════════════════════════════════════════════════════════════
+          SUB-TAB 2: SEKTÖR ROTASYONU (13 ETF EMA/SMA + 35 İÇ SEKTÖR)
+         ════════════════════════════════════════════════════════════════ */}
+      {subTab === 'sectors' && (
+        <div className="space-y-4">
+          {/* A. SECTOR ETFs MOVING AVERAGE STACK (EMA 10/20/50/200 + SMA 50/200) */}
+          <div className="bg-base-200/60 border border-base-300 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10 pb-2.5">
+              <div>
+                <h3 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                  <span>🔥</span>
+                  <span>Sector ETFs — EMA Stack (10/20/50/200) &amp; SMA Benchmarks</span>
+                  <InfoTip text="13 ana sektör ETF'sinin canlı EMA10, EMA20, EMA50, EMA200 ve SMA50, SMA200 durumları. Yeşil = fiyat ortalamanın üstünde, kırmızı = altında. Hangi sektörün toparlanmaya başladığını tek bakışta gösterir." />
+                </h3>
+                <p className="text-[11px] opacity-60">
+                  Sorted by 5-Day momentum • Click any sector to jump straight to its active setups
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] font-mono opacity-70">
+                <span className="text-emerald-400">● Above MA</span>
+                <span className="text-rose-400">● Below MA</span>
+              </div>
+            </div>
+
+            {sectorEtfs.length === 0 ? (
+              <div className="py-8 text-center text-xs opacity-60">
+                No Sector ETF data yet — click Refresh to sync.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="table table-xs w-full font-mono">
+                  <thead>
+                    <tr className="text-[10px] uppercase opacity-60 border-b border-base-content/10">
+                      <th>Sector ETF</th>
+                      <th className="text-right">Price</th>
+                      <th className="text-right">1D</th>
+                      <th className="text-right">5D</th>
+                      <th className="text-right">20D</th>
+                      <th className="text-center border-l border-base-content/10">EMA 10</th>
+                      <th className="text-center">EMA 20</th>
+                      <th className="text-center">EMA 50</th>
+                      <th className="text-center">EMA 200</th>
+                      <th className="text-center border-l border-base-content/10">SMA 50</th>
+                      <th className="text-center">SMA 200</th>
+                      <th className="text-right">State</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sectorEtfs.map((etf: any) => {
+                      const maCell = (val: number | null, above: boolean) => (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            above
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25'
+                              : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                          }`}
+                        >
+                          <span>{above ? '▲' : '▼'}</span>
+                          <span>{val != null ? `$${Number(val).toFixed(0)}` : '—'}</span>
+                        </span>
+                      );
+
+                      const stateBadge =
+                        etf.trend_state === 'LEADING'
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                          : etf.trend_state === 'RECOVERING'
+                            ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
+                            : etf.trend_state === 'PULLBACK'
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/35'
+                              : 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+
+                      const etfKeywords = ETF_SECTOR_KEYWORDS[etf.symbol] || [
+                        (etf.filter_hint || etf.name || '').toLowerCase(),
+                      ];
+                      const matchedCount = countMatchingSetups(etfKeywords);
+
+                      return (
+                        <tr
+                          key={etf.symbol}
+                          onClick={() =>
+                            onSelectSector &&
+                            onSelectSector({
+                              label: `${etf.symbol} · ${etf.name}`,
+                              keywords: etfKeywords,
+                            })
+                          }
+                          className="hover:bg-base-300/60 cursor-pointer border-b border-base-content/5"
+                        >
+                          <td>
+                            <div className="flex items-center gap-2 font-sans">
+                              <span className="font-mono font-black text-xs text-primary">{etf.symbol}</span>
+                              <span className="font-semibold text-xs truncate max-w-[125px]">{etf.name}</span>
+                              {matchedCount > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25 font-mono text-[9px] font-bold">
+                                  {matchedCount}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="text-right font-bold">${Number(etf.price || 0).toFixed(2)}</td>
+                          <td className={`text-right font-bold ${(etf.change_1d_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {fmtPct(etf.change_1d_pct, true, 1)}
+                          </td>
+                          <td className={`text-right font-bold ${(etf.change_5d_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {fmtPct(etf.change_5d_pct, true, 1)}
+                          </td>
+                          <td className={`text-right opacity-85 ${(etf.change_20d_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {fmtPct(etf.change_20d_pct, true, 1)}
+                          </td>
+                          <td className="text-center border-l border-base-content/10">{maCell(etf.ema10, etf.above_ema10)}</td>
+                          <td className="text-center">{maCell(etf.ema20, etf.above_ema20)}</td>
+                          <td className="text-center">{maCell(etf.ema50, etf.above_ema50)}</td>
+                          <td className="text-center">{maCell(etf.ema200, etf.above_ema200)}</td>
+                          <td className="text-center border-l border-base-content/10">{maCell(etf.sma50, etf.above_sma50)}</td>
+                          <td className="text-center">{maCell(etf.sma200, etf.above_sma200)}</td>
+                          <td className="text-right">
+                            <span className={`px-2 py-0.5 rounded border text-[10px] font-extrabold font-sans ${stateBadge}`}>
+                              {etf.trend_state}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* B. HEATING UP vs COOLING DOWN HIGHLIGHTS (5D ROTATION VELOCITY) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-emerald-500/[0.06] border border-emerald-500/25 rounded-2xl p-4 space-y-2">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                <span>🚀</span>
+                <span>Fastest Heating Up (5D Money Inflow)</span>
+                <InfoTip text="Son 5 işlem gününde EMA20 üstüne çıkan hisse oranı en hızlı artan sektörler. Yeni yürümeye başlayan grupları erken yakalar." />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {heatingSectors.map((s) => (
+                  <button
+                    key={s.sector}
+                    type="button"
+                    onClick={() =>
+                      onSelectSector &&
+                      onSelectSector({ label: s.sector, keywords: [String(s.sector).toLowerCase()] })
+                    }
+                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-base-200/80 hover:bg-base-200 border border-emerald-500/20 text-xs cursor-pointer text-left"
+                  >
+                    <span className="font-semibold truncate max-w-[120px]">{s.sector}</span>
+                    <span className="font-mono font-bold text-emerald-400 shrink-0">
+                      {(s.delta_5d_ema20_pct || 0) >= 0 ? '+' : ''}
+                      {s.delta_5d_ema20_pct ?? 0}%
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-rose-500/[0.06] border border-rose-500/25 rounded-2xl p-4 space-y-2">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                <span>⚠️</span>
+                <span>Fastest Cooling Down (5D Money Outflow)</span>
+                <InfoTip align="right" text="Son 5 işlem gününde EMA20 üstündeki hisse oranı en sert düşen sektörler. Para çıkan gruplardan uzak durmak için kullanılır." />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {coolingSectors.map((s) => (
+                  <button
+                    key={s.sector}
+                    type="button"
+                    onClick={() =>
+                      onSelectSector &&
+                      onSelectSector({ label: s.sector, keywords: [String(s.sector).toLowerCase()] })
+                    }
+                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-base-200/80 hover:bg-base-200 border border-rose-500/20 text-xs cursor-pointer text-left"
+                  >
+                    <span className="font-semibold truncate max-w-[120px]">{s.sector}</span>
+                    <span className="font-mono font-bold text-rose-400 shrink-0">
+                      {(s.delta_5d_ema20_pct || 0) >= 0 ? '+' : ''}
+                      {s.delta_5d_ema20_pct ?? 0}%
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* C. FULL 1,620-STOCK INTERNAL SECTOR ROTATION TABLE */}
+          <div className="bg-base-200/60 border border-base-300 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10 pb-2">
+              <h3 className="text-sm font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                <span>📊</span>
+                <span>Internal Sector Breadth &amp; 5-Day Rotation ({sectors.length} Sectors)</span>
+                <InfoTip text="Veritabanımızdaki 1.620 hissenin sektör bazlı EMA10, EMA20, SMA50, SMA200 üstünde kalma oranları ve 5 günlük değişimi. Herhangi bir sektöre tıklayarak o sektördeki hisseleri filtreleyebilirsin." />
+              </h3>
+              <span className="text-[11px] opacity-60">Click a row to filter setups by sector</span>
+            </div>
+
+            <div className="overflow-x-auto max-h-[440px]">
+              <table className="table table-xs w-full font-mono">
+                <thead className="sticky top-0 bg-base-200 z-10">
+                  <tr className="text-[10px] uppercase opacity-65">
+                    <th>Sector</th>
+                    <th>Rotation</th>
+                    <th className="text-right">&gt;EMA10 (Δ5D)</th>
+                    <th className="text-right">&gt;EMA20 (Δ5D)</th>
+                    <th className="text-right">&gt;SMA50</th>
+                    <th className="text-right">&gt;SMA200</th>
+                    <th className="text-right">5D Med</th>
+                    <th className="text-right">20D Med</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sectors.map((s) => {
+                    const rotBadge =
+                      s.rotation_state === 'ROTATING_IN'
+                        ? { cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35', label: '🚀 Rotating In' }
+                        : s.rotation_state === 'LEADING'
+                          ? { cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35', label: '🏆 Leading' }
+                          : s.rotation_state === 'COOLING'
+                            ? { cls: 'bg-amber-500/20 text-amber-300 border-amber-500/35', label: '⚠️ Cooling' }
+                            : { cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30', label: '🔴 Lagging' };
+
+                    const secMatched = countMatchingSetups([String(s.sector).toLowerCase()]);
+
+                    return (
+                      <tr
+                        key={s.sector}
+                        onClick={() =>
+                          onSelectSector &&
+                          onSelectSector({ label: s.sector, keywords: [String(s.sector).toLowerCase()] })
+                        }
+                        className="hover:bg-base-300/60 cursor-pointer border-b border-base-content/5"
+                      >
+                        <td className="font-sans font-bold text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <span>{s.sector}</span>
+                            <span className="opacity-45 font-mono font-normal">({s.total})</span>
+                            {secMatched > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25 font-mono text-[9px] font-bold">
+                                {secMatched} setup
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`px-2 py-0.5 rounded border text-[10px] font-bold font-sans ${rotBadge.cls}`}>
+                            {rotBadge.label}
+                          </span>
+                        </td>
+                        <td className="text-right">
+                          <span className="font-bold">{s.pct_above_ema10 ?? '—'}%</span>{' '}
+                          <span
+                            className={`text-[10px] ${
+                              (s.delta_5d_ema10_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            ({(s.delta_5d_ema10_pct || 0) >= 0 ? '+' : ''}
+                            {s.delta_5d_ema10_pct ?? 0})
+                          </span>
+                        </td>
+                        <td className="text-right">
+                          <span className="font-bold">{s.pct_above_ema20 ?? '—'}%</span>{' '}
+                          <span
+                            className={`text-[10px] ${
+                              (s.delta_5d_ema20_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            ({(s.delta_5d_ema20_pct || 0) >= 0 ? '+' : ''}
+                            {s.delta_5d_ema20_pct ?? 0})
+                          </span>
+                        </td>
+                        <td className="text-right opacity-85">{s.pct_above_sma50 ?? '—'}%</td>
+                        <td className="text-right opacity-75">{s.pct_above_sma200 ?? '—'}%</td>
+                        <td className={`text-right font-bold ${(s.median_ret_5d || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {fmtPct(s.median_ret_5d, true, 1)}
+                        </td>
+                        <td className={`text-right opacity-85 ${(s.median_ret_20d || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {fmtPct(s.median_ret_20d, true, 1)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════
+          SUB-TAB 3: INTERNAL BREADTH & MACRO / OPTIONS DETAIL
+         ════════════════════════════════════════════════════════════════ */}
+      {subTab === 'internals' && (
+        <div className="space-y-4">
       {/* 3. INTERNAL MARKET BREADTH & 1,609-STOCK WAVE BAROMETER */}
       <div className="bg-base-200/60 border border-base-300 rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
@@ -1173,6 +1542,8 @@ export default function MarketStatusTab({ initialStatus, onNavigateTab }: Market
           </div>
         </div>
       </div>
+        </div>
+      )}
     </div>
   );
 }

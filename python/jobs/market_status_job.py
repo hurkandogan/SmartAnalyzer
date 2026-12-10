@@ -59,6 +59,22 @@ MACRO_OPTION_TICKERS = [
     "XLP",
 ]
 
+SECTOR_ETF_CONFIG = [
+    {"symbol": "XLK", "name": "Technology", "filter_hint": "Software"},
+    {"symbol": "SMH", "name": "Semiconductors", "filter_hint": "Semiconductors"},
+    {"symbol": "XLC", "name": "Comm. Services", "filter_hint": "Internet"},
+    {"symbol": "XLY", "name": "Consumer Discret.", "filter_hint": "Retail"},
+    {"symbol": "XLF", "name": "Financials", "filter_hint": "Banks"},
+    {"symbol": "XLI", "name": "Industrials", "filter_hint": "Aerospace"},
+    {"symbol": "XLV", "name": "Healthcare", "filter_hint": "Healthcare"},
+    {"symbol": "XBI", "name": "Biotech", "filter_hint": "Biotechnology"},
+    {"symbol": "XLE", "name": "Energy", "filter_hint": "Oil&Gas"},
+    {"symbol": "XLP", "name": "Consumer Staples", "filter_hint": "Food"},
+    {"symbol": "XLU", "name": "Utilities", "filter_hint": "Electric"},
+    {"symbol": "XLB", "name": "Materials", "filter_hint": "Mining"},
+    {"symbol": "XLRE", "name": "Real Estate", "filter_hint": "REITS"},
+]
+
 
 def safe_round(val, digits=2):
     if val is None:
@@ -232,19 +248,96 @@ def analyze_index_series(df: pd.DataFrame, meta: dict, ticker_info: dict = None)
 
 
 def fetch_live_market_and_options_data():
-    """Fetches 1y daily + live intraday quotes for indices and macro/options indicators."""
-    all_tickers = [m["symbol"] for m in INDEX_CONFIG] + MACRO_OPTION_TICKERS
+    """Fetches 1y daily + live intraday quotes for indices, sector ETFs, and macro/options indicators."""
+    info_tickers = [m["symbol"] for m in INDEX_CONFIG] + MACRO_OPTION_TICKERS
+    sector_etf_syms = [s["symbol"] for s in SECTOR_ETF_CONFIG]
+    all_tickers = list(dict.fromkeys(info_tickers + sector_etf_syms))
     data = yf.download(all_tickers, period="1y", group_by="ticker", threads=True, progress=False)
 
-    # Fetch live quotes/info for all tickers (pre-market, regular, post-market)
-    ticker_objects = yf.Tickers(" ".join(all_tickers))
+    # Fetch live quotes/info only for indices + macro tickers (keeps job fast)
+    ticker_objects = yf.Tickers(" ".join(info_tickers))
     live_infos = {}
-    for sym in all_tickers:
+    for sym in info_tickers:
         try:
             t = ticker_objects.tickers.get(sym)
             live_infos[sym] = t.info if t else {}
         except Exception:
             live_infos[sym] = {}
+
+    # Compute Sector ETFs MA Stack (EMA10/20/50/200 + SMA50/200 + 1D/5D/20D)
+    sector_etfs = []
+    for meta in SECTOR_ETF_CONFIG:
+        sym = meta["symbol"]
+        try:
+            df_s = data[sym] if sym in data else pd.DataFrame()
+            closes = df_s["Close"].dropna() if not df_s.empty else pd.Series(dtype=float)
+            if len(closes) < 25:
+                continue
+            price = float(closes.iloc[-1])
+            prev_1d = float(closes.iloc[-2]) if len(closes) >= 2 else price
+            prev_5d = float(closes.iloc[-6]) if len(closes) >= 6 else prev_1d
+            prev_20d = float(closes.iloc[-21]) if len(closes) >= 21 else prev_5d
+
+            c1d = ((price - prev_1d) / prev_1d) * 100.0 if prev_1d else 0.0
+            c5d = ((price - prev_5d) / prev_5d) * 100.0 if prev_5d else 0.0
+            c20d = ((price - prev_20d) / prev_20d) * 100.0 if prev_20d else 0.0
+
+            e10 = float(closes.ewm(span=10, adjust=False).mean().iloc[-1])
+            e20 = float(closes.ewm(span=20, adjust=False).mean().iloc[-1])
+            e50 = float(closes.ewm(span=50, adjust=False).mean().iloc[-1])
+            e200 = float(closes.ewm(span=200, adjust=False).mean().iloc[-1])
+            s50 = float(closes.rolling(50).mean().iloc[-1]) if len(closes) >= 50 else e50
+            s200 = float(closes.rolling(200).mean().iloc[-1]) if len(closes) >= 200 else e200
+
+            ab_e10 = price > e10
+            ab_e20 = price > e20
+            ab_e50 = price > e50
+            ab_e200 = price > e200
+            ab_s50 = price > s50
+            ab_s200 = price > s200
+
+            if ab_e10 and ab_e20 and ab_e50:
+                etf_light = "green"
+                trend_state = "LEADING"
+            elif ab_e10 and not ab_e50:
+                etf_light = "cyan"
+                trend_state = "RECOVERING"
+            elif ab_e50 or ab_e20:
+                etf_light = "yellow"
+                trend_state = "PULLBACK"
+            else:
+                etf_light = "red"
+                trend_state = "WEAK"
+
+            sector_etfs.append({
+                **meta,
+                "price": safe_round(price),
+                "change_1d_pct": safe_round(c1d),
+                "change_5d_pct": safe_round(c5d),
+                "change_20d_pct": safe_round(c20d),
+                "ema10": safe_round(e10),
+                "ema20": safe_round(e20),
+                "ema50": safe_round(e50),
+                "ema200": safe_round(e200),
+                "sma50": safe_round(s50),
+                "sma200": safe_round(s200),
+                "above_ema10": bool(ab_e10),
+                "above_ema20": bool(ab_e20),
+                "above_ema50": bool(ab_e50),
+                "above_ema200": bool(ab_e200),
+                "above_sma50": bool(ab_s50),
+                "above_sma200": bool(ab_s200),
+                "dist_ema10_pct": safe_round(((price - e10) / e10) * 100.0),
+                "dist_ema20_pct": safe_round(((price - e20) / e20) * 100.0),
+                "dist_ema50_pct": safe_round(((price - e50) / e50) * 100.0),
+                "dist_ema200_pct": safe_round(((price - e200) / e200) * 100.0),
+                "light": etf_light,
+                "trend_state": trend_state,
+            })
+        except Exception as e:
+            logger.warning(f"Sector ETF {sym} failed: {e}")
+
+    sector_etfs.sort(key=lambda x: (x.get("change_5d_pct") or -999), reverse=True)
 
     indices = {}
     for meta in INDEX_CONFIG:
@@ -420,7 +513,7 @@ def fetch_live_market_and_options_data():
         },
     }
 
-    return indices, rotation, options_macro, data
+    return indices, rotation, options_macro, data, sector_etfs
 
 
 def compute_database_breadth_and_setups():
@@ -541,23 +634,35 @@ def compute_database_breadth_and_setups():
             else:
                 breadth_light = "red"
 
-            # 2. Sector Breadth Leaderboard (which sectors are surfing vs bleeding)
+            # 2. Sector Breadth & 5-Day Rotation Velocity Leaderboard
             cur.execute("""
-                WITH latest_candles AS (
-                    SELECT DISTINCT ON (symbol)
-                        symbol, close, ema_10, ema_20, sma_50, sma_200
+                WITH ranked AS (
+                    SELECT
+                        symbol, date, close, ema_10, ema_20, sma_50, sma_200,
+                        ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC) AS rn
                     FROM candles
-                    WHERE ema_20 IS NOT NULL
-                    ORDER BY symbol, date DESC
-                )
+                    WHERE date >= CURRENT_DATE - INTERVAL '45 days'
+                      AND ema_20 IS NOT NULL
+                ),
+                curr AS (SELECT * FROM ranked WHERE rn = 1),
+                prev5 AS (SELECT * FROM ranked WHERE rn = 6),
+                prev20 AS (SELECT * FROM ranked WHERE rn = 21)
                 SELECT
                     COALESCE(NULLIF(su.sector, ''), 'Other') AS sector,
                     COUNT(*) AS total,
-                    ROUND(100.0 * COUNT(*) FILTER (WHERE lc.close > lc.ema_20) / COUNT(*), 1) AS pct_above_ema20,
-                    ROUND(100.0 * COUNT(*) FILTER (WHERE lc.close > lc.sma_50) / COUNT(*), 1) AS pct_above_sma50,
-                    ROUND(100.0 * COUNT(*) FILTER (WHERE lc.close > lc.ema_10 AND lc.ema_10 > lc.ema_20 AND lc.close > lc.sma_50) / COUNT(*), 1) AS bull_surf_pct
-                FROM latest_candles lc
-                JOIN screener_universe su ON su.symbol = lc.symbol
+                    ROUND(100.0 * COUNT(*) FILTER (WHERE c.close > c.ema_10) / COUNT(*), 1) AS pct_above_ema10,
+                    ROUND(100.0 * COUNT(*) FILTER (WHERE c.close > c.ema_20) / COUNT(*), 1) AS pct_above_ema20,
+                    ROUND(100.0 * COUNT(*) FILTER (WHERE c.close > c.sma_50) / COUNT(*), 1) AS pct_above_sma50,
+                    ROUND(100.0 * COUNT(*) FILTER (WHERE c.close > c.sma_200) / NULLIF(COUNT(*) FILTER (WHERE c.sma_200 IS NOT NULL), 0), 1) AS pct_above_sma200,
+                    ROUND(100.0 * COUNT(*) FILTER (WHERE c.close > c.ema_10 AND c.ema_10 > c.ema_20 AND c.close > c.sma_50) / COUNT(*), 1) AS bull_surf_pct,
+                    ROUND(100.0 * COUNT(*) FILTER (WHERE p5.close > p5.ema_10) / NULLIF(COUNT(p5.symbol), 0), 1) AS prev5_pct_ema10,
+                    ROUND(100.0 * COUNT(*) FILTER (WHERE p5.close > p5.ema_20) / NULLIF(COUNT(p5.symbol), 0), 1) AS prev5_pct_ema20,
+                    ROUND((PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CASE WHEN p5.close > 0 THEN ((c.close - p5.close) / p5.close) * 100.0 END))::numeric, 2) AS median_ret_5d,
+                    ROUND((PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CASE WHEN p20.close > 0 THEN ((c.close - p20.close) / p20.close) * 100.0 END))::numeric, 2) AS median_ret_20d
+                FROM curr c
+                LEFT JOIN prev5 p5 ON p5.symbol = c.symbol
+                LEFT JOIN prev20 p20 ON p20.symbol = c.symbol
+                JOIN screener_universe su ON su.symbol = c.symbol
                 WHERE su.is_active = 1
                   AND su.sector IS NOT NULL
                   AND su.sector <> ''
@@ -565,17 +670,42 @@ def compute_database_breadth_and_setups():
                 HAVING COUNT(*) >= 12
                 ORDER BY pct_above_ema20 DESC, bull_surf_pct DESC
             """)
-            sector_rows = [
-                {
+            sector_rows = []
+            for r in cur.fetchall():
+                pe10 = float(r["pct_above_ema10"] or 0)
+                pe20 = float(r["pct_above_ema20"] or 0)
+                ps50 = float(r["pct_above_sma50"] or 0)
+                ps200 = float(r["pct_above_sma200"] or 0)
+                bsurf = float(r["bull_surf_pct"] or 0)
+                d5_e10 = round(pe10 - float(r["prev5_pct_ema10"] or pe10), 1)
+                d5_e20 = round(pe20 - float(r["prev5_pct_ema20"] or pe20), 1)
+                m5 = safe_round(r["median_ret_5d"])
+                m20 = safe_round(r["median_ret_20d"])
+
+                if d5_e20 >= 12.0 or (d5_e10 >= 15.0 and pe10 > pe20):
+                    rot_state = "ROTATING_IN"
+                elif pe20 >= 58.0 and d5_e20 > -8.0:
+                    rot_state = "LEADING"
+                elif d5_e20 <= -10.0:
+                    rot_state = "COOLING"
+                else:
+                    rot_state = "LAGGING"
+
+                sector_rows.append({
                     "sector": r["sector"],
                     "total": int(r["total"]),
-                    "pct_above_ema20": float(r["pct_above_ema20"]),
-                    "pct_above_sma50": float(r["pct_above_sma50"]),
-                    "bull_surf_pct": float(r["bull_surf_pct"]),
-                    "light": "green" if float(r["pct_above_ema20"]) >= 60 else ("yellow" if float(r["pct_above_ema20"]) >= 45 else "red"),
-                }
-                for r in cur.fetchall()
-            ]
+                    "pct_above_ema10": pe10,
+                    "pct_above_ema20": pe20,
+                    "pct_above_sma50": ps50,
+                    "pct_above_sma200": ps200,
+                    "bull_surf_pct": bsurf,
+                    "delta_5d_ema10_pct": d5_e10,
+                    "delta_5d_ema20_pct": d5_e20,
+                    "median_ret_5d": m5,
+                    "median_ret_20d": m20,
+                    "rotation_state": rot_state,
+                    "light": "green" if pe20 >= 60 else ("yellow" if pe20 >= 45 else "red"),
+                })
 
             # 3. Active Strategy Setups & Options Wheel Readiness from latest analysis_scores
             cur.execute("""
@@ -1252,7 +1382,7 @@ def compute_top_detector(data, indices: dict, breadth: dict, options_macro: dict
 
 def generate_market_status_payload() -> dict:
     t0 = time.time()
-    indices, rotation, options_macro, raw_data = fetch_live_market_and_options_data()
+    indices, rotation, options_macro, raw_data, sector_etfs = fetch_live_market_and_options_data()
     breadth, setups = compute_database_breadth_and_setups()
     regime = compute_overall_regime(indices, rotation, breadth, options_macro)
     options_pricing = compute_options_pricing_and_skew(raw_data, indices, options_macro)
@@ -1265,6 +1395,7 @@ def generate_market_status_payload() -> dict:
         "latest_candle_date": breadth.get("date"),
         "regime": regime,
         "indices": indices,
+        "sector_etfs": sector_etfs,
         "rotation": rotation,
         "breadth": breadth,
         "options_macro": options_macro,
