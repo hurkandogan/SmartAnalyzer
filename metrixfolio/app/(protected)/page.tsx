@@ -72,10 +72,10 @@ export default function Dashboard() {
 
   return (
     <>
-      <div className="flex flex-col gap-6">
-        <div className="relative flex flex-col items-center justify-center w-full min-h-[2rem]">
-          {isConfigured && (
-            <div className="md:absolute right-0 top-1/2 md:-translate-y-1/2 mt-2 md:mt-0">
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full -mt-2">
+          <div>
+            {isConfigured && (
               <span className="text-xs opacity-50 flex items-center gap-1">
                 {isSyncing ? (
                   <><span className="loading loading-spinner loading-xs" /> IBKR syncing…</>
@@ -83,15 +83,13 @@ export default function Dashboard() {
                   <>IBKR · Last sync {lastSync}</>
                 ) : null}
               </span>
-            </div>
-          )}
-        </div>
-        <div className="flex justify-end items-center w-full -mb-2">
-          <div className="flex bg-base-200 p-1 rounded-full shadow-sm">
+            )}
+          </div>
+          <div className="flex bg-base-200 p-1 rounded-full shadow-sm ml-auto">
             {['USD', 'EUR', 'TRY'].map((currency) => (
               <button
                 key={currency}
-                className={`px-4 py-1.5 text-sm font-bold rounded-full transition-all ${
+                className={`px-3.5 py-1 text-xs font-bold rounded-full transition-all ${
                   dashboardCurrency === currency 
                     ? 'bg-primary text-primary-content shadow' 
                     : 'text-base-content/60 hover:text-base-content'

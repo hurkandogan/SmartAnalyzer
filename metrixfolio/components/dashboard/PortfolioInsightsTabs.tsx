@@ -97,16 +97,16 @@ export function PortfolioInsightsTabs({
         </div>
 
         <div className="animate-fade-in">
-          {activeTab === 'heatmap' && <DistributionHeatmap assets={assets} />}
-
-          {activeTab === 'allocation' &&
+          {activeTab === 'heatmap' &&
             (totalValue > 0 && assets.length > 0 ? (
               <AssetAllocationChart assets={assets} totalValue={totalValue} />
             ) : (
               <div className="py-10 text-center text-sm opacity-60">
-                No portfolio holdings available for sector allocation.
+                No portfolio holdings available for heatmap.
               </div>
             ))}
+
+          {activeTab === 'allocation' && <DistributionHeatmap assets={assets} />}
 
           {activeTab === 'growth' && (
             <GoalTable selectedCurrency={selectedCurrency} currentValue={totalValue} />
