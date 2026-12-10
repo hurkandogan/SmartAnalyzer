@@ -96,7 +96,7 @@ export function PortfolioInsightsTabs({
           </div>
         </div>
 
-        <div className="animate-fade-in">
+        <div className="min-h-[540px]">
           {activeTab === 'heatmap' &&
             (totalValue > 0 && assets.length > 0 ? (
               <AssetAllocationChart assets={assets} totalValue={totalValue} />
