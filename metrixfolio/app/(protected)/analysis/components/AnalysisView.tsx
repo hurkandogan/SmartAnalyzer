@@ -129,12 +129,14 @@ interface AnalysisViewProps {
   initialAssets: any[];
   initialDropped?: any[];
   initialMarketStatus?: any;
+  initialCrypto?: any;
 }
 
 export default function AnalysisView({
   initialAssets,
   initialDropped = [],
   initialMarketStatus = null,
+  initialCrypto = null,
 }: AnalysisViewProps) {
   const { user, dataUid } = useAuth();
 
@@ -146,7 +148,7 @@ export default function AnalysisView({
 
   // Top Tabs: 'status' (Market Status) | 'active' (Qullamaggie) | 'early_surf' (Early Surf) | 'episodic_pivot' (Post-EP) | 'dropped' | 'trades'
   const [activeTab, setActiveTab] = useState<'status' | 'active' | 'early_surf' | 'episodic_pivot' | 'dropped' | 'trades'>('status');
-  const [statusSubTab, setStatusSubTab] = useState<'overview' | 'sectors' | 'internals'>('overview');
+  const [statusSubTab, setStatusSubTab] = useState<'overview' | 'sectors' | 'internals' | 'crypto'>('overview');
   const [selectedSectorFilter, setSelectedSectorFilter] = useState<SectorFilterSelection | null>(null);
 
   // Filter & Sort State (Default: newest_wave so new analyses appear at top, older ones at bottom)
@@ -1094,6 +1096,7 @@ export default function AnalysisView({
       {activeTab === 'status' && (
         <MarketStatusTab
           initialStatus={initialMarketStatus}
+          initialCrypto={initialCrypto}
           assets={assets}
           subTab={statusSubTab}
           onSubTabChange={setStatusSubTab}

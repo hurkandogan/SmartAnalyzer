@@ -12,6 +12,7 @@ import {
   FiInfo,
 } from 'react-icons/fi';
 import { getMarketStatusAction } from '@/actions/analysis';
+import CryptoDashboardTab from './CryptoDashboardTab';
 
 const SENSOR_TR_TIPS: Record<string, string> = {
   distribution_days:
@@ -206,15 +207,17 @@ const ETF_SECTOR_KEYWORDS: Record<string, string[]> = {
 
 interface MarketStatusTabProps {
   initialStatus: any;
+  initialCrypto?: any;
   assets?: any[];
-  subTab: 'overview' | 'sectors' | 'internals';
-  onSubTabChange: (t: 'overview' | 'sectors' | 'internals') => void;
+  subTab: 'overview' | 'sectors' | 'internals' | 'crypto';
+  onSubTabChange: (t: 'overview' | 'sectors' | 'internals' | 'crypto') => void;
   onNavigateTab?: (tab: 'active' | 'early_surf') => void;
   onSelectSector?: (selection: SectorFilterSelection) => void;
 }
 
 export default function MarketStatusTab({
   initialStatus,
+  initialCrypto = null,
   assets = [],
   subTab,
   onSubTabChange,
@@ -409,6 +412,19 @@ export default function MarketStatusTab({
           >
             <span>🔥</span>
             <span>Sektör Rotasyonu ({sectorEtfs.length} ETF • {sectors.length} Sektör)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSubTabChange('crypto')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              subTab === 'crypto'
+                ? 'bg-amber-500 text-slate-950 shadow-sm'
+                : 'bg-base-200/70 hover:bg-base-200 opacity-80 hover:opacity-100'
+            }`}
+          >
+            <span>🪙</span>
+            <span>Kripto (Top {initialCrypto?.counts?.universe ?? 60})</span>
           </button>
 
           <button
@@ -1543,6 +1559,13 @@ export default function MarketStatusTab({
         </div>
       </div>
         </div>
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════
+          SUB-TAB 4: KRİPTO DASHBOARD & TOP-60 SCANNER
+         ════════════════════════════════════════════════════════════════ */}
+      {subTab === 'crypto' && (
+        <CryptoDashboardTab initialData={initialCrypto} />
       )}
     </div>
   );

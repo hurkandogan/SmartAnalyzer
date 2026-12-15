@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   getAnalysisCandidatesAction,
+  getCryptoDashboardAction,
   getDroppedAnalysesAction,
   getMarketStatusAction,
 } from '@/actions/analysis';
@@ -9,10 +10,11 @@ import AnalysisView from './components/AnalysisView';
 export const dynamic = 'force-dynamic';
 
 export default async function AnalysisPage() {
-  const [assets, dropped, marketStatus] = await Promise.all([
+  const [assets, dropped, marketStatus, cryptoDashboard] = await Promise.all([
     getAnalysisCandidatesAction(),
     getDroppedAnalysesAction(),
     getMarketStatusAction(),
+    getCryptoDashboardAction(),
   ]);
 
   return (
@@ -36,6 +38,9 @@ export default async function AnalysisPage() {
             🚦 <span className="font-bold">Market Pulse:</span> Every 30m (Mon-Fri)
           </div>
           <div className="bg-base-200 px-3 py-1.5 rounded-lg border border-base-300">
+            🪙 <span className="font-bold">Crypto:</span> Every 30m (24/7)
+          </div>
+          <div className="bg-base-200 px-3 py-1.5 rounded-lg border border-base-300">
             🤖 <span className="font-bold">Data Miner:</span> 03:00 (Mon-Fri)
           </div>
           <div className="bg-base-200 px-3 py-1.5 rounded-lg border border-base-300">
@@ -48,6 +53,7 @@ export default async function AnalysisPage() {
         initialAssets={assets}
         initialDropped={dropped}
         initialMarketStatus={marketStatus}
+        initialCrypto={cryptoDashboard}
       />
     </div>
   );

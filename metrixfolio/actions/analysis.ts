@@ -519,3 +519,14 @@ export async function deleteStockNoteAction(payload: {
     return { success: false, message: err.message };
   }
 }
+
+export async function getCryptoDashboardAction() {
+  try {
+    const doc = await adminDb.collection('screener').doc('crypto_dashboard').get();
+    if (!doc.exists) return null;
+    return serializeFirestoreData(doc.data());
+  } catch (err) {
+    console.error('Failed to fetch crypto dashboard:', err);
+    return null;
+  }
+}

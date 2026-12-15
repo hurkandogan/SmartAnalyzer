@@ -7,6 +7,7 @@ import { runMacroCalendarSync } from './macroCalendarSync.js';
 import { runEarningsCalendarSync } from './earningsCalendarSync.js';
 import { runAnalysisBot } from './analysisBot.js';
 import { runMarketStatusSync } from './marketStatusSync.js';
+import { runCryptoSync } from './cryptoSync.js';
 import { runPositionGuardian, runBreakoutWatcher, getNyTimeInfo } from './intradayGuardian.js';
 import { logger, dbLogger } from '../utils/logger.js';
 
@@ -67,6 +68,15 @@ export function startScheduler() {
       await runMarketStatusSync({ syncFirebase: true });
     } catch (err) {
       logger.error(`[CRON] Market Status Sync failed: ${err.message}`);
+    }
+  });
+
+  // ── Crypto Dashboard & Top-60 Scanner: every 30 minutes, 24/7 (Zero Postgres) ──
+  cron.schedule('*/30 * * * *', async () => {
+    try {
+      await runCryptoSync({ syncFirebase: true });
+    } catch (err) {
+      logger.error(`[CRON] Crypto Sync failed: ${err.message}`);
     }
   });
 
