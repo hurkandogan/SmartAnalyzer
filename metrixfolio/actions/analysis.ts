@@ -71,6 +71,30 @@ export interface PublicStockNote {
 
 export async function getAnalysisCandidatesAction() {
   try {
+    // Fast path: read chunked screener/active_analyses cache (2-4 reads instead of 1,620 reads!)
+    const metaSnap = await adminDb.collection('screener').doc('active_analyses_meta').get();
+    if (metaSnap.exists) {
+      const meta = metaSnap.data() || {};
+      const chunkCount = Number(meta.chunk_count) || 0;
+      if (chunkCount === 0) return [];
+
+      const chunkSnaps = await Promise.all(
+        Array.from({ length: chunkCount }, (_, i) =>
+          adminDb.collection('screener').doc(`active_analyses_chunk_${i}`).get(),
+        ),
+      );
+      const cachedAssets: any[] = [];
+      for (const snap of chunkSnaps) {
+        if (snap.exists && Array.isArray(snap.data()?.items)) {
+          for (const item of snap.data()!.items) {
+            cachedAssets.push(serializeFirestoreData(item));
+          }
+        }
+      }
+      return cachedAssets;
+    }
+
+    // Legacy fallback if cache hasn't been generated yet
     const snapshot = await adminDb.collection('assets').get();
     const assets: any[] = [];
 
@@ -458,6 +482,28 @@ export async function deleteAnalysisPositionAction(uid: string, positionId: stri
   }
 }
 
+async function syncNotesIntoActiveCache(sym: string, updatedNotes: PublicStockNote[]) {
+  try {
+    const metaSnap = await adminDb.collection('screener').doc('active_analyses_meta').get();
+    if (!metaSnap.exists) return;
+    const chunkCount = Number(metaSnap.data()?.chunk_count) || 0;
+    for (let i = 0; i < chunkCount; i++) {
+      const chunkRef = adminDb.collection('screener').doc(`active_analyses_chunk_${i}`);
+      const snap = await chunkRef.get();
+      if (!snap.exists) continue;
+      const items: any[] = Array.isArray(snap.data()?.items) ? snap.data()!.items : [];
+      const idx = items.findIndex((it) => it?.symbol === sym);
+      if (idx !== -1) {
+        items[idx] = { ...items[idx], notes: updatedNotes };
+        await chunkRef.set({ items, updated_at: new Date() }, { merge: true });
+        return;
+      }
+    }
+  } catch (err) {
+    console.warn('syncNotesIntoActiveCache warning:', err);
+  }
+}
+
 export async function addStockNoteAction(payload: {
   symbol: string;
   text: string;
@@ -484,6 +530,7 @@ export async function addStockNoteAction(payload: {
 
     const updatedNotes = [...existingNotes, newNote];
     await docRef.set({ notes: updatedNotes }, { merge: true });
+    await syncNotesIntoActiveCache(sym, updatedNotes);
 
     return { success: true, notes: updatedNotes };
   } catch (err: any) {
@@ -513,6 +560,7 @@ export async function deleteStockNoteAction(payload: {
     );
 
     await docRef.set({ notes: updatedNotes }, { merge: true });
+    await syncNotesIntoActiveCache(sym, updatedNotes);
     return { success: true, notes: updatedNotes };
   } catch (err: any) {
     console.error('Error deleting stock note:', err);

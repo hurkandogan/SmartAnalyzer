@@ -3,6 +3,61 @@ import { fetchLiveQuotes } from '../services/liveQuotes.js';
 import { sendPrivateTelegram, sendPublicTelegram } from '../services/telegram.js';
 import { logger } from '../utils/logger.js';
 
+// In-memory 30-minute caches to prevent reading static users & daily EMA/SMA technicals every 60s
+const GUARDIAN_CACHE_TTL_MS = 30 * 60 * 1000;
+let cachedUsers = null;
+let cachedUsersAt = 0;
+const techCache = new Map(); // sym -> { technicals, fetchedAt }
+
+async function getCachedUsers(db) {
+  const now = Date.now();
+  if (cachedUsers && now - cachedUsersAt < GUARDIAN_CACHE_TTL_MS) {
+    return cachedUsers;
+  }
+  const usersSnap = await db.collection('users').get();
+  cachedUsers = usersSnap.docs.map((doc) => {
+    const userData = doc.data() || {};
+    return {
+      uid: doc.id,
+      displayName: userData.displayName || userData.name || userData.email?.split('@')[0] || 'Trader',
+    };
+  });
+  cachedUsersAt = now;
+  return cachedUsers;
+}
+
+async function getCachedTechnicals(db, symbols) {
+  const now = Date.now();
+  const techMap = new Map();
+  const toFetch = [];
+
+  for (const sym of symbols) {
+    const hit = techCache.get(sym);
+    if (hit && now - hit.fetchedAt < GUARDIAN_CACHE_TTL_MS) {
+      techMap.set(sym, hit.technicals);
+    } else {
+      toFetch.push(sym);
+    }
+  }
+
+  if (toFetch.length > 0) {
+    await Promise.all(
+      toFetch.map(async (sym) => {
+        try {
+          const snap = await db.collection('assets').doc(sym).get();
+          const technicals = snap.exists ? snap.data()?.technicals || {} : {};
+          techCache.set(sym, { technicals, fetchedAt: now });
+          techMap.set(sym, technicals);
+        } catch {
+          techMap.set(sym, {});
+        }
+      })
+    );
+  }
+
+  return techMap;
+}
+
 /**
  * Returns current New York time info (DST-safe).
  */
@@ -55,18 +110,14 @@ export async function runPositionGuardian({ isEodCheck = false, force = false } 
   }
 
   const db = getDb();
-  const usersSnap = await db.collection('users').get();
-  if (usersSnap.empty) return { watched: 0, alertsSent: 0 };
+  const users = await getCachedUsers(db);
+  if (users.length === 0) return { watched: 0, alertsSent: 0 };
 
   // 1. Collect all OPEN analysis positions across users
   const userPositions = [];
   const allSymbols = new Set();
 
-  for (const userDoc of usersSnap.docs) {
-    const uid = userDoc.id;
-    const userData = userDoc.data() || {};
-    const displayName = userData.displayName || userData.name || userData.email?.split('@')[0] || 'Trader';
-
+  for (const { uid, displayName } of users) {
     const posSnap = await db
       .collection('users')
       .doc(uid)
@@ -97,18 +148,8 @@ export async function runPositionGuardian({ isEodCheck = false, force = false } 
   // 2. Fetch live quotes in one lightweight batch (no IBKR load!)
   const quotes = await fetchLiveQuotes([...allSymbols], 8);
 
-  // 3. Fetch technicals (EMA10 / EMA20 / SMA50) for open symbols
-  const techMap = new Map();
-  await Promise.all(
-    [...allSymbols].map(async (sym) => {
-      try {
-        const snap = await db.collection('assets').doc(sym).get();
-        if (snap.exists) {
-          techMap.set(sym, snap.data()?.technicals || {});
-        }
-      } catch {}
-    })
-  );
+  // 3. Fetch technicals (EMA10 / EMA20 / SMA50) for open symbols (30m in-memory cache)
+  const techMap = await getCachedTechnicals(db, [...allSymbols]);
 
   let totalAlerts = 0;
 
@@ -275,12 +316,31 @@ export async function runBreakoutWatcher({ force = false } = {}) {
   }
 
   const db = getDb();
-  const assetsSnap = await db.collection('assets').get();
   const candidates = [];
 
-  for (const doc of assetsSnap.docs) {
-    const d = doc.data();
-    const sym = doc.id;
+  // Fast path: read chunked screener/active_analyses cache (~3 reads instead of 1,620 reads!)
+  let activeDocs = null;
+  const metaSnap = await db.collection('screener').doc('active_analyses_meta').get();
+  if (metaSnap.exists) {
+    const chunkCount = Number(metaSnap.data()?.chunk_count) || 0;
+    const chunkSnaps = await Promise.all(
+      Array.from({ length: chunkCount }, (_, i) =>
+        db.collection('screener').doc(`active_analyses_chunk_${i}`).get()
+      )
+    );
+    activeDocs = [];
+    for (const s of chunkSnaps) {
+      if (s.exists && Array.isArray(s.data()?.items)) {
+        activeDocs.push(...s.data().items);
+      }
+    }
+  } else {
+    const assetsSnap = await db.collection('assets').get();
+    activeDocs = assetsSnap.docs.map((doc) => ({ symbol: doc.id, ...doc.data() }));
+  }
+
+  for (const d of activeDocs) {
+    const sym = d.symbol;
     const q = d.analysis?.qullamaggie;
     const es = d.analysis?.early_surf;
     const avgVol = Number(d.technicals?.avg_volume || 0);

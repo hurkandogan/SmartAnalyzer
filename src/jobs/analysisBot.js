@@ -549,6 +549,7 @@ export async function syncAnalysisToFirebase() {
     let syncedEarlySurfCount = 0;
     let syncedEpCount = 0;
     const droppedAnalysesList = [];
+    const activeAnalysesList = [];
     const reclaimedAlerts = [];
 
     let batch = firestore.batch();
@@ -947,6 +948,7 @@ export async function syncAnalysisToFirebase() {
         data.updated_at = new Date();
         data.analysis_timestamp = new Date();
         batch.set(docRef, data, { merge: true });
+        activeAnalysesList.push({ symbol: sym, ...data });
       } else {
         // Check if this symbol dropped within the last 14 calendar days (grace expired OR trend broken)
         const isImmediateTrendDrop = Boolean(
@@ -1011,6 +1013,53 @@ export async function syncAnalysisToFirebase() {
 
     if (opCount > 0) {
       await batch.commit();
+    }
+
+    // Build chunked screener/active_analyses cache (3 reads instead of 1,620 reads per page load!)
+    try {
+      // Preserve existing user notes from assets/{sym} for active symbols only
+      const noteMap = new Map();
+      for (let i = 0; i < activeAnalysesList.length; i += 100) {
+        const refs = activeAnalysesList
+          .slice(i, i + 100)
+          .map((item) => firestore.collection('assets').doc(item.symbol));
+        if (refs.length > 0) {
+          const snaps = await firestore.getAll(...refs);
+          for (const s of snaps) {
+            if (s.exists && Array.isArray(s.data()?.notes) && s.data().notes.length > 0) {
+              noteMap.set(s.id, s.data().notes);
+            }
+          }
+        }
+      }
+
+      const enrichedActive = activeAnalysesList.map((item) =>
+        noteMap.has(item.symbol) ? { ...item, notes: noteMap.get(item.symbol) } : item
+      );
+
+      const CHUNK_SIZE = 70;
+      const chunkCount = Math.ceil(enrichedActive.length / CHUNK_SIZE);
+      const cacheBatch = firestore.batch();
+      for (let c = 0; c < chunkCount; c++) {
+        const chunkItems = enrichedActive.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
+        cacheBatch.set(firestore.collection('screener').doc(`active_analyses_chunk_${c}`), {
+          chunk_index: c,
+          items: chunkItems,
+          updated_at: new Date(),
+        });
+      }
+      cacheBatch.set(firestore.collection('screener').doc('active_analyses_meta'), {
+        chunk_count: chunkCount,
+        total_count: enrichedActive.length,
+        latest_run_date: latestGlobalRunDate,
+        updated_at: new Date(),
+      });
+      await cacheBatch.commit();
+      logger.info(
+        `[AnalysisBot] Wrote screener/active_analyses cache (${enrichedActive.length} active stocks in ${chunkCount} chunks)`
+      );
+    } catch (cacheErr) {
+      logger.warn(`[AnalysisBot] Failed to write active_analyses cache: ${cacheErr.message}`);
     }
 
     // Sort dropped analyses by dropped_date DESC (most recently dropped first)

@@ -66,10 +66,10 @@ export function usePortfolio() {
       return { backendSummary, categories, assets, transactions, history };
     },
     {
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
       refreshInterval: 0,
-      dedupingInterval: 60000,
+      dedupingInterval: 300000,
       keepPreviousData: true,
     },
   );
