@@ -12,6 +12,7 @@ import {
   getOrInitMonthBudgetAction,
   saveBudgetConfigAction,
   saveMonthBudgetAction,
+  syncFutureMonthsWithTemplatesAction,
   syncMonthWithTemplatesAction,
 } from '@/actions/budget';
 import {
@@ -113,6 +114,7 @@ export default function BudgetManager() {
   >([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Modals
   const extraModalRef = useRef<HTMLDialogElement>(null);
@@ -199,29 +201,60 @@ export default function BudgetManager() {
     );
   }, [portfolio, convert]);
 
+  const handleActionError = useCallback((err: unknown, fallbackMsg: string) => {
+    console.error(fallbackMsg, err);
+    const msg = err instanceof Error ? err.message : String(err || '');
+    const isSkew =
+      msg.includes('Failed to find Server Action') ||
+      msg.includes('Server Action') ||
+      msg.includes('ChunkLoadError');
+    if (isSkew && typeof window !== 'undefined') {
+      const key = 'mf_budget_reload_ts';
+      const last = Number(window.sessionStorage.getItem(key) || '0');
+      if (Date.now() - last > 15000) {
+        window.sessionStorage.setItem(key, String(Date.now()));
+        window.location.reload();
+        return;
+      }
+      setLoadError('App was updated. Please reload the page to sync the latest version.');
+      return;
+    }
+    setLoadError(fallbackMsg);
+  }, []);
+
   const loadYearAndConfig = useCallback(async () => {
     if (!dataUid) return;
-    const [cfg, yr, pubDebts] = await Promise.all([
-      getBudgetConfigAction(dataUid),
-      getBudgetYearSummaryAction(dataUid, selectedYear),
-      getBudgetPublicDebtsAction(dataUid),
-    ]);
-    setConfig(cfg);
-    setYearSummary(yr.months);
-    setCategoryTotals(yr.categoryTotals);
-    setPublicDebts(pubDebts);
-    if (yr.availableYears?.length) {
-      setAvailableYears(yr.availableYears);
+    try {
+      const [cfg, yr, pubDebts] = await Promise.all([
+        getBudgetConfigAction(dataUid),
+        getBudgetYearSummaryAction(dataUid, selectedYear),
+        getBudgetPublicDebtsAction(dataUid),
+      ]);
+      setConfig(cfg);
+      setYearSummary(yr.months);
+      setCategoryTotals(yr.categoryTotals);
+      setPublicDebts(pubDebts);
+      if (yr.availableYears?.length) {
+        setAvailableYears(yr.availableYears);
+      }
+    } catch (err) {
+      handleActionError(err, 'Failed to load budget settings. Please retry.');
     }
-  }, [dataUid, selectedYear]);
+  }, [dataUid, selectedYear, handleActionError]);
 
   const hasAutoAdvancedRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
   const loadMonth = useCallback(async () => {
     if (!dataUid) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
+    setLoadError(null);
+    let willAutoAdvance = false;
     try {
       const rec = await getOrInitMonthBudgetAction(dataUid, selectedMonthKey);
+      if (seq !== loadSeqRef.current) return;
+
       const currentMonthKey = formatMonthKey(
         new Date().getFullYear(),
         new Date().getMonth(),
@@ -233,15 +266,22 @@ export default function BudgetManager() {
         rec.items.every((i) => i.paid)
       ) {
         hasAutoAdvancedRef.current = true;
+        willAutoAdvance = true;
         setSelectedMonthKey(addMonthsToMonthKey(selectedMonthKey, 1));
         return;
       }
       hasAutoAdvancedRef.current = true;
       setMonthRecord(rec);
+    } catch (err) {
+      if (seq === loadSeqRef.current) {
+        handleActionError(err, 'Failed to load monthly budget data. Please retry.');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current && !willAutoAdvance) {
+        setLoading(false);
+      }
     }
-  }, [dataUid, selectedMonthKey]);
+  }, [dataUid, selectedMonthKey, handleActionError]);
 
   useEffect(() => {
     loadYearAndConfig();
@@ -254,29 +294,54 @@ export default function BudgetManager() {
   const persistMonth = async (next: MonthlyBudgetRecord) => {
     setMonthRecord(next);
     if (!dataUid) return;
-    await saveMonthBudgetAction(dataUid, next);
-    const yr = await getBudgetYearSummaryAction(dataUid, selectedYear);
-    setYearSummary(yr.months);
-    setCategoryTotals(yr.categoryTotals);
-    if (yr.availableYears?.length) {
-      setAvailableYears(yr.availableYears);
+    try {
+      const res = await saveMonthBudgetAction(dataUid, next);
+      if (!res.success) {
+        setLoadError(res.error || 'Failed to save month changes.');
+        return;
+      }
+      setLoadError(null);
+      const yr = await getBudgetYearSummaryAction(dataUid, selectedYear);
+      setYearSummary(yr.months);
+      setCategoryTotals(yr.categoryTotals);
+      if (yr.availableYears?.length) {
+        setAvailableYears(yr.availableYears);
+      }
+    } catch (err) {
+      handleActionError(err, 'Failed to save month changes. Please reload and try again.');
     }
   };
 
   const persistConfig = async (next: BudgetConfig) => {
     setConfig(next);
     if (!dataUid) return;
-    await saveBudgetConfigAction(dataUid, next);
-    const updatedMonth = await syncMonthWithTemplatesAction(
-      dataUid,
-      selectedMonthKey,
-    );
-    setMonthRecord(updatedMonth);
-    const yr = await getBudgetYearSummaryAction(dataUid, selectedYear);
-    setYearSummary(yr.months);
-    setCategoryTotals(yr.categoryTotals);
-    if (yr.availableYears?.length) {
-      setAvailableYears(yr.availableYears);
+    try {
+      const res = await saveBudgetConfigAction(dataUid, next);
+      if (!res.success) {
+        setLoadError(res.error || 'Failed to save template changes.');
+        return;
+      }
+      setLoadError(null);
+      const currentMonthKey = formatMonthKey(
+        new Date().getFullYear(),
+        new Date().getMonth(),
+      );
+      const syncFromKey =
+        currentMonthKey < selectedMonthKey ? currentMonthKey : selectedMonthKey;
+      const { selectedRecord } = await syncFutureMonthsWithTemplatesAction(
+        dataUid,
+        syncFromKey,
+        selectedMonthKey,
+      );
+      setMonthRecord(selectedRecord);
+      const yr = await getBudgetYearSummaryAction(dataUid, selectedYear);
+      setYearSummary(yr.months);
+      setCategoryTotals(yr.categoryTotals);
+      if (yr.availableYears?.length) {
+        setAvailableYears(yr.availableYears);
+      }
+    } catch (err) {
+      handleActionError(err, 'Failed to sync templates to months. Please reload and try again.');
     }
   };
 
@@ -382,12 +447,15 @@ export default function BudgetManager() {
     try {
       const updated = await syncMonthWithTemplatesAction(dataUid, selectedMonthKey);
       setMonthRecord(updated);
+      setLoadError(null);
       const yr = await getBudgetYearSummaryAction(dataUid, selectedYear);
       setYearSummary(yr.months);
       setCategoryTotals(yr.categoryTotals);
       if (yr.availableYears?.length) {
         setAvailableYears(yr.availableYears);
       }
+    } catch (err) {
+      handleActionError(err, 'Failed to sync templates. Please retry.');
     } finally {
       setSyncing(false);
     }
@@ -926,6 +994,31 @@ export default function BudgetManager() {
       </div>
 
       {/* ==================== TAB 1: MONTHLY CHECKLIST ==================== */}
+      {loadError && (
+        <div className="alert alert-error shadow-sm rounded-2xl text-xs sm:text-sm flex items-center justify-between gap-2">
+          <span>{loadError}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              onClick={() => {
+                loadYearAndConfig();
+                loadMonth();
+              }}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-neutral"
+              onClick={() => window.location.reload()}
+            >
+              Reload
+            </button>
+          </div>
+        </div>
+      )}
+
       {activeTab === 'monthly' && (
         <div className="space-y-4">
           {/* Top Summary Row: 3 Compact Cards + Shared Loans Box */}
@@ -940,7 +1033,7 @@ export default function BudgetManager() {
                 <FiEdit2 className="h-3 w-3 opacity-50" />
               </div>
               <div className="text-sm sm:text-xl font-extrabold text-primary font-mono mt-1 truncate">
-                {formatEur(totals.totalIncome)}
+                {loading && !monthRecord ? '…' : formatEur(totals.totalIncome)}
               </div>
               <div className="text-[10px] sm:text-[11px] opacity-50 mt-0.5">
                 Edit →
@@ -952,10 +1045,12 @@ export default function BudgetManager() {
                 Expenses
               </div>
               <div className="text-sm sm:text-xl font-extrabold font-mono mt-1 truncate">
-                {formatEur(totals.totalExpenses)}
+                {loading && !monthRecord ? '…' : formatEur(totals.totalExpenses)}
               </div>
               <div className="text-[10px] sm:text-[11px] opacity-60 mt-0.5 truncate">
-                {totals.paidCount}/{totals.totalCount} paid
+                {loading && !monthRecord
+                  ? 'Loading…'
+                  : `${totals.paidCount}/${totals.totalCount} paid`}
               </div>
             </div>
 
@@ -974,10 +1069,14 @@ export default function BudgetManager() {
                   totals.remaining >= 0 ? 'text-success' : 'text-error'
                 }`}
               >
-                {formatEur(totals.remaining)}
+                {loading && !monthRecord ? '…' : formatEur(totals.remaining)}
               </div>
               <div className="text-[10px] sm:text-[11px] opacity-65 mt-0.5 truncate">
-                {totals.remaining >= 0 ? 'Surplus' : 'Deficit'}
+                {loading && !monthRecord
+                  ? 'Loading…'
+                  : totals.remaining >= 0
+                    ? 'Surplus'
+                    : 'Deficit'}
               </div>
             </div>
 
@@ -1021,15 +1120,15 @@ export default function BudgetManager() {
           <div className="rounded-2xl border border-base-content/10 bg-base-100/60 px-3.5 py-2.5 sm:px-4 sm:py-3 space-y-1.5">
             <div className="flex items-center justify-between text-xs sm:text-sm">
               <span className="text-success font-semibold">
-                Paid: {formatEur(totals.totalPaid)}
+                Paid: {loading && !monthRecord ? '…' : formatEur(totals.totalPaid)}
               </span>
               <span className="text-warning font-semibold">
-                Pending: {formatEur(totals.totalUnpaid)}
+                Pending: {loading && !monthRecord ? '…' : formatEur(totals.totalUnpaid)}
               </span>
             </div>
             <progress
               className="progress progress-success w-full h-2"
-              value={totals.paidPct}
+              value={loading && !monthRecord ? undefined : totals.paidPct}
               max={100}
             />
           </div>

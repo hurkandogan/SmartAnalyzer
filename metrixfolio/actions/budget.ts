@@ -4,6 +4,7 @@ import { adminDb } from '@/utils/firebase-admin';
 import {
   BudgetConfig,
   doesTemplateApplyToYearMonth,
+  formatMonthKey,
   MonthlyBudgetLineItem,
   MonthlyBudgetRecord,
   MonthlyIncomeItem,
@@ -179,6 +180,137 @@ function buildItemsFromSources(
   };
 }
 
+function mergeMonthRecordWithFreshSources(
+  monthKey: string,
+  existing: MonthlyBudgetRecord,
+  freshIncomes: MonthlyIncomeItem[],
+  freshItems: MonthlyBudgetLineItem[],
+  syncExistingValues: boolean,
+): { record: MonthlyBudgetRecord; changed: boolean } {
+  const existingItems = Array.isArray(existing.items) ? existing.items : [];
+  const existingIncomes = Array.isArray(existing.incomes) ? existing.incomes : [];
+
+  let changed = false;
+
+  // 1. Sync incomes (preserve EXTRA; prune/update/add TEMPLATE)
+  const freshIncomeById = new Map<string, MonthlyIncomeItem>();
+  for (const inc of freshIncomes) {
+    if (inc.sourceId) freshIncomeById.set(inc.sourceId, inc);
+  }
+
+  const seenIncomeSourceIds = new Set<string>();
+  const mergedIncomes: MonthlyIncomeItem[] = [];
+  for (const inc of existingIncomes) {
+    if (inc.source === 'TEMPLATE' && inc.sourceId) {
+      const fresh = freshIncomeById.get(inc.sourceId);
+      if (!fresh) {
+        changed = true;
+        continue;
+      }
+      seenIncomeSourceIds.add(inc.sourceId);
+      if (
+        syncExistingValues &&
+        (inc.amount !== fresh.amount || inc.name !== fresh.name)
+      ) {
+        mergedIncomes.push({ ...inc, name: fresh.name, amount: fresh.amount });
+        changed = true;
+      } else {
+        mergedIncomes.push(inc);
+      }
+    } else {
+      mergedIncomes.push(inc);
+    }
+  }
+  for (const inc of freshIncomes) {
+    if (inc.sourceId && !seenIncomeSourceIds.has(inc.sourceId)) {
+      mergedIncomes.push(inc);
+      changed = true;
+    }
+  }
+
+  // 2. Sync items (preserve EXTRA, CARRYOVER, and all paid items;
+  //    prune/update/add unpaid TEMPLATE and DEBT items)
+  const freshItemByKey = new Map<string, MonthlyBudgetLineItem>();
+  for (const item of freshItems) {
+    if (item.sourceId) {
+      freshItemByKey.set(`${item.source}:${item.sourceId}`, item);
+    }
+  }
+
+  const seenItemKeys = new Set<string>();
+  const mergedItems: MonthlyBudgetLineItem[] = [];
+  for (const item of existingItems) {
+    if ((item.source === 'TEMPLATE' || item.source === 'DEBT') && item.sourceId) {
+      const key = `${item.source}:${item.sourceId}`;
+      const fresh = freshItemByKey.get(key);
+
+      // Never alter or delete already-paid items
+      if (item.paid) {
+        seenItemKeys.add(key);
+        mergedItems.push(item);
+        continue;
+      }
+
+      // Unpaid item whose template/debt was deleted or no longer applies to this month
+      if (!fresh) {
+        changed = true;
+        continue;
+      }
+
+      seenItemKeys.add(key);
+
+      if (syncExistingValues && !item.isOverridden) {
+        const nextDay = fresh.paymentDay;
+        const prevDay = item.paymentDay;
+        const needsUpdate =
+          item.amount !== fresh.amount ||
+          item.name !== fresh.name ||
+          item.category !== fresh.category ||
+          prevDay !== nextDay;
+
+        if (needsUpdate) {
+          const updatedItem: MonthlyBudgetLineItem = {
+            ...item,
+            name: fresh.name,
+            amount: fresh.amount,
+            category: fresh.category,
+          };
+          if (nextDay !== undefined) {
+            updatedItem.paymentDay = nextDay;
+          } else {
+            delete updatedItem.paymentDay;
+          }
+          mergedItems.push(updatedItem);
+          changed = true;
+        } else {
+          mergedItems.push(item);
+        }
+      } else {
+        mergedItems.push(item);
+      }
+    } else {
+      mergedItems.push(item);
+    }
+  }
+
+  // 3. Add newly applicable linked debts & recurring expense templates
+  for (const freshItem of freshItems) {
+    if (freshItem.sourceId && !seenItemKeys.has(`${freshItem.source}:${freshItem.sourceId}`)) {
+      mergedItems.push(freshItem);
+      changed = true;
+    }
+  }
+
+  const record: MonthlyBudgetRecord = stripUndefined({
+    monthKey,
+    incomes: mergedIncomes,
+    items: mergedItems,
+    updatedAt: changed ? Date.now() : existing.updatedAt || Date.now(),
+  });
+
+  return { record, changed };
+}
+
 export async function getOrInitMonthBudgetAction(
   userId: string,
   monthKey: string,
@@ -189,102 +321,93 @@ export async function getOrInitMonthBudgetAction(
     getBudgetLinkedDebts(userId),
   ]);
 
-  if (!monthSnap.exists) {
-    const { incomes, items } = buildItemsFromSources(monthKey, config, linkedDebts);
-    const fresh: MonthlyBudgetRecord = stripUndefined({
-      monthKey,
-      incomes,
-      items,
-      updatedAt: Date.now(),
-    });
-    if (incomes.length > 0 || items.length > 0) {
-      await getMonthsCol(userId).doc(monthKey).set(fresh);
-    }
-    return fresh;
-  }
-
-  const existing = monthSnap.data() as MonthlyBudgetRecord;
-  const existingItems = Array.isArray(existing.items) ? existing.items : [];
-  const existingIncomes = Array.isArray(existing.incomes) ? existing.incomes : [];
-
   const { incomes: freshIncomes, items: freshItems } = buildItemsFromSources(
     monthKey,
     config,
     linkedDebts,
   );
 
-  let changed = false;
-
-  // 1. Prune deleted income templates & merge newly added income templates
-  const activeIncomeTplIds = new Set(
-    config.incomeTemplates.filter((t) => t.active).map((t) => t.id),
-  );
-  const existingIncomeSourceIds = new Set<string>();
-  const mergedIncomes = existingIncomes.filter((i) => {
-    if (i.source === 'TEMPLATE' && i.sourceId) {
-      if (!activeIncomeTplIds.has(i.sourceId)) {
-        changed = true;
-        return false;
-      }
-      existingIncomeSourceIds.add(i.sourceId);
+  if (!monthSnap.exists) {
+    const fresh: MonthlyBudgetRecord = stripUndefined({
+      monthKey,
+      incomes: freshIncomes,
+      items: freshItems,
+      updatedAt: Date.now(),
+    });
+    if (freshIncomes.length > 0 || freshItems.length > 0) {
+      await getMonthsCol(userId).doc(monthKey).set(fresh);
     }
-    return true;
-  });
-  for (const inc of freshIncomes) {
-    if (inc.sourceId && !existingIncomeSourceIds.has(inc.sourceId)) {
-      mergedIncomes.push(inc);
-      changed = true;
-    }
+    return fresh;
   }
 
-  // 2. Remove unpaid debt items whose include_in_budget was turned OFF or marked PAID_OFF,
-  //    AND remove unpaid template items whose template was deleted or no longer applies
-  const activeDebtIds = new Set(linkedDebts.map((d) => d.id));
-  const activeExpenseTplIds = new Set(
-    config.expenseTemplates.map((t) => t.id),
-  );
-  const mergedItems = existingItems.filter((i) => {
-    if (i.source === 'DEBT' && i.sourceId && !activeDebtIds.has(i.sourceId) && !i.paid) {
-      changed = true;
-      return false;
-    }
-    if (
-      i.source === 'TEMPLATE' &&
-      i.sourceId &&
-      !activeExpenseTplIds.has(i.sourceId) &&
-      !i.paid
-    ) {
-      changed = true;
-      return false;
-    }
-    return true;
-  });
+  const existing = monthSnap.data() as MonthlyBudgetRecord;
+  const now = new Date();
+  const currentMonthKey = formatMonthKey(now.getFullYear(), now.getMonth());
+  const isCurrentOrFuture = monthKey >= currentMonthKey;
 
-  // 3. Merge newly added linked debts & recurring expense templates
-  const existingItemKeys = new Set(
-    mergedItems
-      .filter((i) => i.sourceId)
-      .map((i) => `${i.source}:${i.sourceId}`),
-  );
-  for (const freshItem of freshItems) {
-    if (freshItem.sourceId && !existingItemKeys.has(`${freshItem.source}:${freshItem.sourceId}`)) {
-      mergedItems.push(freshItem);
-      changed = true;
-    }
-  }
-
-  const result: MonthlyBudgetRecord = stripUndefined({
+  const { record, changed } = mergeMonthRecordWithFreshSources(
     monthKey,
-    incomes: mergedIncomes,
-    items: mergedItems,
-    updatedAt: changed ? Date.now() : existing.updatedAt || Date.now(),
-  });
+    existing,
+    freshIncomes,
+    freshItems,
+    isCurrentOrFuture,
+  );
 
   if (changed) {
-    await getMonthsCol(userId).doc(monthKey).set(result);
+    await getMonthsCol(userId).doc(monthKey).set(record);
   }
 
-  return result;
+  return record;
+}
+
+export async function syncFutureMonthsWithTemplatesAction(
+  userId: string,
+  fromMonthKey: string,
+  selectedMonthKey: string,
+): Promise<{ selectedRecord: MonthlyBudgetRecord; updatedMonths: number }> {
+  const [config, linkedDebts, monthsSnap] = await Promise.all([
+    getBudgetConfigAction(userId),
+    getBudgetLinkedDebts(userId),
+    getMonthsCol(userId).where('monthKey', '>=', fromMonthKey).get(),
+  ]);
+
+  const batch = adminDb.batch();
+  let updatedMonths = 0;
+  let selectedRecord: MonthlyBudgetRecord | null = null;
+
+  for (const doc of monthsSnap.docs) {
+    const existing = doc.data() as MonthlyBudgetRecord;
+    const mKey = existing.monthKey || doc.id;
+    const { incomes: freshIncomes, items: freshItems } = buildItemsFromSources(
+      mKey,
+      config,
+      linkedDebts,
+    );
+    const { record, changed } = mergeMonthRecordWithFreshSources(
+      mKey,
+      existing,
+      freshIncomes,
+      freshItems,
+      true,
+    );
+    if (changed) {
+      batch.set(doc.ref, record);
+      updatedMonths++;
+    }
+    if (mKey === selectedMonthKey) {
+      selectedRecord = record;
+    }
+  }
+
+  if (updatedMonths > 0) {
+    await batch.commit();
+  }
+
+  if (!selectedRecord) {
+    selectedRecord = await syncMonthWithTemplatesAction(userId, selectedMonthKey);
+  }
+
+  return { selectedRecord, updatedMonths };
 }
 
 export async function cleanupRemovedTemplateFromMonthsAction(
