@@ -1,9 +1,26 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import DistributionHeatmap from './DistributionHeatmap';
-import { AssetAllocationChart } from './AssetAllocationChart';
-import { GoalTable } from './GoalTable';
+import dynamic from 'next/dynamic';
+
+const ChartLoader = () => (
+  <div className="flex items-center justify-center py-20">
+    <span className="loading loading-spinner loading-md text-primary" />
+  </div>
+);
+
+const DistributionHeatmap = dynamic(() => import('./DistributionHeatmap'), {
+  ssr: false,
+  loading: ChartLoader,
+});
+const AssetAllocationChart = dynamic(
+  () => import('./AssetAllocationChart').then((m) => m.AssetAllocationChart),
+  { ssr: false, loading: ChartLoader },
+);
+const GoalTable = dynamic(
+  () => import('./GoalTable').then((m) => m.GoalTable),
+  { ssr: false, loading: ChartLoader },
+);
 
 type InsightsTab = 'heatmap' | 'allocation' | 'growth';
 

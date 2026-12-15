@@ -6,98 +6,24 @@ import {
   FiExternalLink,
   FiSearch,
   FiAlertTriangle,
-  FiInfo,
   FiZap,
   FiActivity,
   FiLayers,
 } from 'react-icons/fi';
 import { getCryptoDashboardAction } from '@/actions/analysis';
 import { CryptoCoinMetrics, CryptoDashboardData } from '@/types/crypto';
+import { InfoTip } from '@/components/ui/InfoTip';
+import {
+  fmtCompactUsd as fmtMcap,
+  fmtCryptoPrice as fmtPrice,
+  fmtPct as sharedFmtPct,
+  TRAFFIC_LIGHT_STYLES as LIGHT_MAP,
+} from '@/utils/formatters';
 
 type ScannerMode = 'momentum_4h' | 'cross_radar' | 'all';
 
-function InfoTip({ text, align = 'left' }: { text: string; align?: 'left' | 'right' | 'center' }) {
-  const [open, setOpen] = useState(false);
-  const posCls =
-    align === 'right'
-      ? 'right-0'
-      : align === 'center'
-        ? 'left-1/2 -translate-x-1/2'
-        : 'left-0';
-
-  return (
-    <span
-      className="relative inline-flex items-center align-middle"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-        onBlur={() => setOpen(false)}
-        aria-label="Bilgi"
-        className="inline-flex items-center justify-center text-base-content/50 hover:text-primary transition-colors cursor-help p-0.5"
-      >
-        <FiInfo className="w-3.5 h-3.5" />
-      </button>
-      {open && (
-        <span
-          className={`absolute bottom-full mb-2 ${posCls} z-50 w-64 sm:w-72 p-2.5 rounded-xl bg-base-100 text-base-content border border-base-content/20 shadow-2xl text-[11px] font-sans font-normal normal-case tracking-normal leading-relaxed text-left pointer-events-none`}
-        >
-          {text}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function fmtPct(val: number | null | undefined, digits = 2, showPlus = true): string {
-  if (val === null || val === undefined || isNaN(Number(val))) return '—';
-  const n = Number(val);
-  const sign = showPlus && n > 0 ? '+' : '';
-  return `${sign}${n.toFixed(digits)}%`;
-}
-
-function fmtPrice(val: number | null | undefined): string {
-  if (val === null || val === undefined || isNaN(Number(val))) return '—';
-  const p = Number(val);
-  if (p >= 1000) return `$${p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  if (p >= 10) return `$${p.toFixed(2)}`;
-  if (p >= 1) return `$${p.toFixed(3)}`;
-  if (p >= 0.01) return `$${p.toFixed(4)}`;
-  return `$${p.toFixed(6)}`;
-}
-
-function fmtMcap(val: number | null | undefined): string {
-  if (!val) return '—';
-  if (val >= 1e12) return `$${(val / 1e12).toFixed(2)}T`;
-  if (val >= 1e9) return `$${(val / 1e9).toFixed(1)}B`;
-  return `$${(val / 1e6).toFixed(0)}M`;
-}
-
-const LIGHT_MAP = {
-  green: {
-    border: 'border-emerald-500/35',
-    bg: 'bg-emerald-500/[0.06]',
-    badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35',
-    text: 'text-emerald-400',
-  },
-  yellow: {
-    border: 'border-amber-500/35',
-    bg: 'bg-amber-500/[0.06]',
-    badge: 'bg-amber-500/15 text-amber-400 border-amber-500/35',
-    text: 'text-amber-400',
-  },
-  red: {
-    border: 'border-rose-500/35',
-    bg: 'bg-rose-500/[0.06]',
-    badge: 'bg-rose-500/15 text-rose-400 border-rose-500/35',
-    text: 'text-rose-400',
-  },
-};
+const fmtPct = (val: number | null | undefined, digits = 2, showPlus = true) =>
+  sharedFmtPct(val, showPlus, digits);
 
 function renderCrossBadge(coin: CryptoCoinMetrics) {
   if (coin.recent_cross === 'GOLDEN_CROSS') {

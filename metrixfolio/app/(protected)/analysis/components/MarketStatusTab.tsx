@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   FiRefreshCw,
   FiTrendingUp,
@@ -9,10 +10,19 @@ import {
   FiAlertTriangle,
   FiZap,
   FiLayers,
-  FiInfo,
 } from 'react-icons/fi';
 import { getMarketStatusAction } from '@/actions/analysis';
-import CryptoDashboardTab from './CryptoDashboardTab';
+import { InfoTip } from '@/components/ui/InfoTip';
+import { fmtPct, TRAFFIC_LIGHT_STYLES as LIGHT_STYLES } from '@/utils/formatters';
+
+const CryptoDashboardTab = dynamic(() => import('./CryptoDashboardTab'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex items-center justify-center py-12">
+      <span className="loading loading-spinner loading-md text-primary" />
+    </div>
+  ),
+});
 
 const SENSOR_TR_TIPS: Record<string, string> = {
   distribution_days:
@@ -26,91 +36,6 @@ const SENSOR_TR_TIPS: Record<string, string> = {
   fear_structure:
     'CBOE SKEW > 145 kurumsalların ani çöküşe karşı uzak Put topladığını, VIX9D/VIX > 1.0 ise önümüzdeki 9 gün için yakın tarihli panik başladığını gösterir.',
 };
-
-function InfoTip({
-  text,
-  align = 'left',
-}: {
-  text: string;
-  align?: 'left' | 'right' | 'center';
-}) {
-  const [open, setOpen] = useState(false);
-  const posCls =
-    align === 'right'
-      ? 'right-0'
-      : align === 'center'
-        ? 'left-1/2 -translate-x-1/2'
-        : 'left-0';
-
-  return (
-    <span
-      className="relative inline-flex items-center align-middle"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-        onBlur={() => setOpen(false)}
-        aria-label="Bilgi"
-        className="inline-flex items-center justify-center text-base-content/50 hover:text-primary focus:text-primary transition-colors cursor-help p-0.5"
-      >
-        <FiInfo className="w-3.5 h-3.5" />
-      </button>
-      {open && (
-        <span
-          className={`absolute bottom-full mb-2 ${posCls} z-50 w-64 sm:w-72 p-2.5 rounded-xl bg-base-100 text-base-content border border-base-content/20 shadow-2xl text-[11px] font-sans font-normal normal-case tracking-normal leading-relaxed text-left pointer-events-none`}
-        >
-          {text}
-        </span>
-      )}
-    </span>
-  );
-}
-
-const LIGHT_STYLES: Record<string, {
-  dot: string;
-  badge: string;
-  border: string;
-  bg: string;
-  text: string;
-  label: string;
-}> = {
-  green: {
-    dot: 'bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)]',
-    badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35',
-    border: 'border-emerald-500/30',
-    bg: 'bg-emerald-500/[0.06]',
-    text: 'text-emerald-400',
-    label: 'GREEN LIGHT',
-  },
-  yellow: {
-    dot: 'bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.9)]',
-    badge: 'bg-amber-500/15 text-amber-400 border-amber-500/35',
-    border: 'border-amber-500/30',
-    bg: 'bg-amber-500/[0.06]',
-    text: 'text-amber-400',
-    label: 'YELLOW LIGHT',
-  },
-  red: {
-    dot: 'bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.9)]',
-    badge: 'bg-rose-500/15 text-rose-400 border-rose-500/35',
-    border: 'border-rose-500/30',
-    bg: 'bg-rose-500/[0.06]',
-    text: 'text-rose-400',
-    label: 'RED LIGHT',
-  },
-};
-
-function fmtPct(val: any, showPlus = true, digits = 2): string {
-  if (val === null || val === undefined || isNaN(Number(val))) return '—';
-  const n = Number(val);
-  const sign = showPlus && n > 0 ? '+' : '';
-  return `${sign}${n.toFixed(digits)}%`;
-}
 
 function TrafficLightHousing({ activeLight = 'yellow', size = 'md' }: { activeLight?: string; size?: 'sm' | 'md' | 'lg' }) {
   const lampSize = size === 'lg' ? 'w-5 h-5' : 'w-3.5 h-3.5';

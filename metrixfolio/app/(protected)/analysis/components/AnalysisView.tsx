@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import {
   FiSearch,
   FiX,
@@ -153,6 +153,7 @@ export default function AnalysisView({
 
   // Filter & Sort State (Default: newest_wave so new analyses appear at top, older ones at bottom)
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [qullaFilter, setQullaFilter] = useState<
     | 'all'
     | 'conviction_a_plus'
@@ -482,8 +483,8 @@ export default function AnalysisView({
           }
         }
 
-        if (searchQuery.trim()) {
-          const query = searchQuery.trim().toLowerCase();
+        if (deferredSearchQuery.trim()) {
+          const query = deferredSearchQuery.trim().toLowerCase();
           const sym = (asset.symbol || '').toLowerCase();
           let fundReasons: any = {};
           try {
@@ -593,7 +594,7 @@ export default function AnalysisView({
         if (sortBy === 'symbol_asc') return (a.symbol || '').localeCompare(b.symbol || '');
         return 0;
       });
-  }, [assets, isEarlySurfTab, isEpTab, currentMode, searchQuery, selectedSectorFilter, qullaFilter, earlySurfFilter, fundFilter, sortBy, onlyMyOpenTrades, openPositionsBySymbol]);
+  }, [assets, isEarlySurfTab, isEpTab, currentMode, deferredSearchQuery, selectedSectorFilter, qullaFilter, earlySurfFilter, fundFilter, sortBy, onlyMyOpenTrades, openPositionsBySymbol]);
 
   // Top 3 Trigger Candidates for the active tab (Active today, highest Conviction Score)
   const topConvictionPicks = useMemo(() => {

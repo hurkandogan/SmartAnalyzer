@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/context/AuthProvider';
 import { usePortfolio } from '@/hooks/usePortfolio';
 import { useCurrencyConverter } from '@/hooks/useCurrencyConverter';
@@ -40,6 +40,7 @@ import {
   parseMonthKey,
 } from '@/types/budget';
 import { normalizeDecimalInput, parseLocaleNumber } from '@/utils/number-input';
+import { formatCompactEur, formatEur } from '@/utils/formatters';
 import {
   FiChevronLeft,
   FiChevronRight,
@@ -65,22 +66,6 @@ import {
   CartesianGrid,
 } from 'recharts';
 
-const formatEur = (val: number) =>
-  new Intl.NumberFormat('de-DE', {
-    style: 'currency',
-    currency: 'EUR',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(val);
-
-const formatCompactEur = (val: number) =>
-  new Intl.NumberFormat('de-DE', {
-    style: 'currency',
-    currency: 'EUR',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(val);
-
 type BudgetTab = 'monthly' | 'templates' | 'yearly';
 type SortMode = 'unpaid_first' | 'payment_day' | 'amount_desc';
 
@@ -100,6 +85,7 @@ export default function BudgetManager() {
   const [activeTab, setActiveTab] = useState<BudgetTab>('monthly');
   const [sortMode, setSortMode] = useState<SortMode>('amount_desc');
   const [templateSearch, setTemplateSearch] = useState('');
+  const deferredTemplateSearch = useDeferredValue(templateSearch);
 
   const [config, setConfig] = useState<BudgetConfig | null>(null);
   const [monthRecord, setMonthRecord] = useState<MonthlyBudgetRecord | null>(null);
@@ -1499,7 +1485,7 @@ export default function BudgetManager() {
                 No recurring expense templates configured yet.
               </p>
             ) : (() => {
-              const q = templateSearch.trim().toLowerCase();
+              const q = deferredTemplateSearch.trim().toLowerCase();
               const filteredTpls = q
                 ? config.expenseTemplates.filter(
                     (tpl) =>

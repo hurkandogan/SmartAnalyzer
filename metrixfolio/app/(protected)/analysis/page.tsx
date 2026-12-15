@@ -1,4 +1,5 @@
 import React from 'react';
+import { unstable_cache } from 'next/cache';
 import {
   getAnalysisCandidatesAction,
   getCryptoDashboardAction,
@@ -9,13 +10,23 @@ import AnalysisView from './components/AnalysisView';
 
 export const dynamic = 'force-dynamic';
 
+const getCachedAnalysisPageData = unstable_cache(
+  async () => {
+    const [assets, dropped, marketStatus, cryptoDashboard] = await Promise.all([
+      getAnalysisCandidatesAction(),
+      getDroppedAnalysesAction(),
+      getMarketStatusAction(),
+      getCryptoDashboardAction(),
+    ]);
+    return { assets, dropped, marketStatus, cryptoDashboard };
+  },
+  ['analysis-page-data-v1'],
+  { revalidate: 60 },
+);
+
 export default async function AnalysisPage() {
-  const [assets, dropped, marketStatus, cryptoDashboard] = await Promise.all([
-    getAnalysisCandidatesAction(),
-    getDroppedAnalysesAction(),
-    getMarketStatusAction(),
-    getCryptoDashboardAction(),
-  ]);
+  const { assets, dropped, marketStatus, cryptoDashboard } =
+    await getCachedAnalysisPageData();
 
   return (
     <div className="container mx-auto p-4 md:p-6 max-w-[1600px] mb-24">
