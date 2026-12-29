@@ -1011,6 +1011,8 @@ export default function AnalysisPerformancePage() {
   const [sortBy, setSortBy] = useState(() => stored.sortBy ?? 'start_date');
   const [sortDir, setSortDir] = useState(() => stored.sortDir ?? 'desc');
   const [selectedEpisode, setSelectedEpisode] = useState(null);
+  const [minWinPct, setMinWinPct] = useState(5);
+  const [stopLossPct, setStopLossPct] = useState(5);
 
   const strategyEpisodeType = activeStrategyTab === 'early_surf' ? 'early_surf' : 'qullamaggie';
 
@@ -1517,30 +1519,129 @@ export default function AnalysisPerformancePage() {
     return points;
   }, [filteredEpisodes, returnMode, entryBasis]);
 
-  // 6. Hall of Fame (Best Performers) & Hall of Shame (Worst Performers)
+  // 5b. Clean Real-World First-Touch Performance (No fake +0.5% wins!)
+  const realPerf = useMemo(() => {
+    const evaluateFirstTouch = (eps, targetPct, stopPct, maxDays = 15) => {
+      let evaluated = 0;
+      let wins = 0;
+      let stops = 0;
+      let noise = 0;
+      let winDaysSum = 0;
+      let winPeakSum = 0;
+      let stopDaysSum = 0;
+
+      for (const ep of eps) {
+        const curve = Array.isArray(ep.forward_curve) ? ep.forward_curve : [];
+        if (curve.length === 0) continue;
+        evaluated++;
+        const slice = curve.slice(0, maxDays);
+        let outcome = 'NOISE';
+        let hitDay = null;
+        let peak = -999;
+
+        for (const pt of slice) {
+          const hi = Number(pt.high_pct ?? pt.close_pct ?? 0);
+          const lo = Number(pt.low_pct ?? pt.close_pct ?? 0);
+          if (hi > peak) peak = hi;
+          if (outcome === 'NOISE') {
+            if (lo <= -stopPct) {
+              outcome = 'STOP';
+              hitDay = Number(pt.day || 1);
+            } else if (hi >= targetPct) {
+              outcome = 'WIN';
+              hitDay = Number(pt.day || 1);
+            }
+          }
+        }
+
+        if (outcome === 'WIN') {
+          wins++;
+          winDaysSum += hitDay || 1;
+          winPeakSum += peak > -900 ? peak : targetPct;
+        } else if (outcome === 'STOP') {
+          stops++;
+          stopDaysSum += hitDay || 1;
+        } else {
+          noise++;
+        }
+      }
+
+      const pct = (n) => (evaluated > 0 ? Number(((n / evaluated) * 100).toFixed(1)) : 0);
+      return {
+        evaluated,
+        wins,
+        winRate: pct(wins),
+        avgWinDays: wins > 0 ? Number((winDaysSum / wins).toFixed(1)) : null,
+        avgWinPeak: wins > 0 ? Number((winPeakSum / wins).toFixed(1)) : null,
+        stops,
+        stopRate: pct(stops),
+        avgStopDays: stops > 0 ? Number((stopDaysSum / stops).toFixed(1)) : null,
+        noise,
+        noiseRate: pct(noise),
+      };
+    };
+
+    const m5 = evaluateFirstTouch(filteredEpisodes, 5, stopLossPct, 15);
+    const m10 = evaluateFirstTouch(filteredEpisodes, 10, stopLossPct, 15);
+    const m15 = evaluateFirstTouch(filteredEpisodes, 15, stopLossPct, 21);
+
+    const byWindow = [
+      { label: '3 İş Günü', days: 3 },
+      { label: '1 Hafta (5 Gün)', days: 5 },
+      { label: '2 Hafta (10 Gün)', days: 10 },
+      { label: '1 Ay (21 Gün)', days: 21 },
+    ].map((w) => {
+      const r5 = evaluateFirstTouch(filteredEpisodes, 5, stopLossPct, w.days);
+      const r10 = evaluateFirstTouch(filteredEpisodes, 10, stopLossPct, w.days);
+      return {
+        ...w,
+        evaluated: r5.evaluated,
+        win5: r5.wins,
+        win5Pct: r5.winRate,
+        avgDays5: r5.avgWinDays,
+        win10: r10.wins,
+        win10Pct: r10.winRate,
+        avgDays10: r10.avgWinDays,
+        stops: r5.stops,
+        stopPct: r5.stopRate,
+      };
+    });
+
+    return { m5, m10, m15, byWindow };
+  }, [filteredEpisodes, stopLossPct]);
+
+  // 6. Hall of Fame (Best Performers — ONLY >= minWinPct!) & Hall of Shame (Worst Performers)
   const { bestPerformers, worstPerformers } = useMemo(() => {
     const withVal = filteredEpisodes
       .map((ep) => {
         const traj = getEpisodeTrajectory(ep, entryBasis);
-        const val = getEpisodeHorizonValue(ep, activeHorizon, returnMode, includePartial, entryBasis);
-        const h = activeHorizon === 'overall' ? null : traj?.horizons?.[activeHorizon];
+        const peakVal = traj?.mfe != null ? Number(traj.mfe) : getEpisodeHorizonValue(ep, '1w', 'peak', true, entryBasis);
+        const worstVal = traj?.mae != null ? Number(traj.mae) : getEpisodeHorizonValue(ep, '1w', 'close', true, entryBasis);
+        const h = traj?.horizons?.['1w'] || null;
         return {
           ep,
           traj,
-          val,
+          val: peakVal,
+          worstVal,
           h,
         };
       })
       .filter((x) => x.val !== null && x.val !== undefined && !Number.isNaN(x.val));
 
-    const sortedDesc = [...withVal].sort((a, b) => b.val - a.val);
-    const sortedAsc = [...withVal].sort((a, b) => a.val - b.val);
+    const realWinners = withVal
+      .filter((x) => x.val >= minWinPct)
+      .sort((a, b) => b.val - a.val);
+
+    const realLosers = withVal
+      .map((x) => ({ ...x, val: x.worstVal ?? x.val }))
+      .filter((x) => x.val < 0)
+      .sort((a, b) => a.val - b.val);
 
     return {
-      bestPerformers: sortedDesc.slice(0, 10),
-      worstPerformers: sortedAsc.slice(0, 10),
+      bestPerformers: realWinners.slice(0, 10),
+      worstPerformers: realLosers.slice(0, 10),
     };
-  }, [filteredEpisodes, activeHorizon, returnMode, includePartial, entryBasis]);
+  }, [filteredEpisodes, entryBasis, minWinPct]);
 
   // 7. Table episodes (with bucket filter, search, and sorting)
   const tableEpisodes = useMemo(() => {
@@ -1957,671 +2058,193 @@ export default function AnalysisPerformancePage() {
             </div>
           </div>
 
-          {/* Main Control & Filter Bar */}
-          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              {/* Horizon Selector */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">
-                  Target Horizon
-                </span>
-                <div className="flex flex-wrap gap-1 bg-black/40 p-1 rounded-xl border border-white/5">
-                  {HORIZON_CONFIG.map((h) => (
-                    <button
-                      key={h.key}
-                      onClick={() => setActiveHorizon(h.key)}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        activeHorizon === h.key
-                          ? 'bg-indigo-600 text-white shadow'
-                          : 'text-white/60 hover:text-white hover:bg-white/5'
-                      }`}
-                    >
-                      {h.label}
-                    </button>
-                  ))}
-                </div>
+          {/* Clean Qullamaggie Real-Performance Dashboard (No +0.5% Noise!) */}
+          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="text-sm font-bold text-white flex items-center gap-2">
+                <Target size={16} className="text-emerald-400" />
+                <span>Gerçek Kazanç Ölçümü (Gürültüsüz)</span>
               </div>
-
-              {/* Entry Price Basis Toggle (First Alert vs Candidate Upgrade Trigger) */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">
-                  Entry Price Basis (Look-Ahead Control)
-                </span>
-                <div className="flex gap-1 bg-black/40 p-1 rounded-xl border border-white/5">
-                  <button
-                    onClick={() => setEntryBasis('first_alert')}
-                    title="Measure forward returns from Day 1 of the wave (initial Watch or Candidate alert price)"
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      entryBasis === 'first_alert'
-                        ? 'bg-indigo-600 text-white shadow'
-                        : 'text-white/60 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    Day 1 Alert Entry
-                  </button>
-                  <button
-                    onClick={() => setEntryBasis('candidate_trigger')}
-                    title="For Watch → Candidate upgraded waves, measure returns starting from the Candidate upgrade day price (eliminates pre-upgrade look-ahead gain)"
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      entryBasis === 'candidate_trigger'
-                        ? 'bg-indigo-600 text-white shadow'
-                        : 'text-white/60 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    Candidate Trigger Entry
-                  </button>
-                </div>
-              </div>
-
-              {/* Return Mode Toggle (Close vs Peak MFE) */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">
-                  Return Calculation Mode
-                </span>
-                <div className="flex gap-1 bg-black/40 p-1 rounded-xl border border-white/5">
-                  <button
-                    onClick={() => setReturnMode('close')}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      returnMode === 'close'
-                        ? 'bg-emerald-600 text-white shadow'
-                        : 'text-white/60 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    <Target size={13} />
-                    <span>Period-End Close</span>
-                  </button>
-                  <button
-                    onClick={() => setReturnMode('peak')}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      returnMode === 'peak'
-                        ? 'bg-amber-600 text-white shadow'
-                        : 'text-white/60 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    <Flame size={13} />
-                    <span>Max Peak Gain (MFE)</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Completed vs In-Progress Toggle */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">
-                  In-Progress Signals
-                </span>
-                <div className="flex gap-1 bg-black/40 p-1 rounded-xl border border-white/5">
-                  <button
-                    onClick={() => setIncludePartial(true)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      includePartial
-                        ? 'bg-white/15 text-white'
-                        : 'text-white/50 hover:text-white'
-                    }`}
-                  >
-                    Include To-Date
-                  </button>
-                  <button
-                    onClick={() => setIncludePartial(false)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      !includePartial
-                        ? 'bg-white/15 text-white'
-                        : 'text-white/50 hover:text-white'
-                    }`}
-                  >
-                    Completed Only
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Second Row: Status & Technical Trait Filters */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/5">
-              <div className="flex flex-wrap items-center gap-3">
-                {/* Signal Status */}
-                <div className="flex flex-wrap items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/5">
-                  {[
-                    { id: 'all', label: 'All (Watch + Candidate)' },
-                    { id: 'candidate', label: '🔥 All Candidate' },
-                    { id: 'direct_candidate', label: '⚡ Direct Candidate (Day 1)' },
-                    { id: 'watch', label: '👀 Watch Only' },
-                    { id: 'upgraded', label: '⬆️ Watch → Candidate' },
-                  ].map((s) => (
-                    <button
-                      key={s.id}
-                      onClick={() => setStatusFilter(s.id)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                        statusFilter === s.id
-                          ? 'bg-white/15 text-white shadow'
-                          : 'text-white/55 hover:text-white'
-                      }`}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* 5-Pillar Conviction Filter */}
-                <div className="flex flex-wrap items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/5">
-                  {[
-                    { id: 'all', label: 'All Conviction Tiers' },
-                    { id: 'a_plus', label: '🏆 A+ Prime (≥85)' },
-                    { id: 'a_and_up', label: '🔥 A+ & A Tiers (≥74)' },
-                  ].map((c) => (
-                    <button
-                      key={c.id}
-                      onClick={() => setConvictionFilter(c.id)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                        convictionFilter === c.id
-                          ? 'bg-amber-500/25 text-amber-200 border border-amber-400/50 shadow'
-                          : 'text-white/55 hover:text-white'
-                      }`}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Technical Setup Trait Filter */}
-                <div className="flex flex-wrap items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/5">
-                  {(strategyEpisodeType === 'early_surf'
-                    ? [
-                        { id: 'all', label: 'All Early Surf' },
-                        { id: 'pinched_sma50', label: 'SMA50 Pinch (-1%..+3%)' },
-                        { id: 'surfing_ema', label: 'EMA10>20 (≥3d)' },
-                        { id: 'sweet_rsi', label: 'RSI 48-58' },
-                        { id: 'tight_candle', label: 'Tight Bar (≤0.7x)' },
-                      ]
-                    : [
-                        { id: 'all', label: 'All Setups' },
-                        { id: 'tight', label: 'Tight Flag' },
-                        { id: 'dry', label: 'Vol Dry-Up' },
-                        { id: 'tight_dry', label: 'Tight + Dry' },
-                        { id: 'high_rs', label: 'High RS (≥20)' },
-                      ]
-                  ).map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() => setTraitFilter(t.id)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                        traitFilter === t.id
-                          ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-500/40'
-                          : 'text-white/55 hover:text-white'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => setOnlyMyTraded((v) => !v)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
-                    onlyMyTraded
-                      ? 'bg-emerald-500/25 border-emerald-500/50 text-emerald-200'
-                      : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
-                  }`}
-                >
-                  <Briefcase size={13} />
-                  <span>My Traded Setups Only</span>
-                </button>
-
-                <button
-                  onClick={() => setOnlyMultiWave((v) => !v)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
-                    onlyMultiWave
-                      ? 'bg-purple-500/20 border-purple-500/40 text-purple-200'
-                      : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
-                  }`}
-                >
-                  <Layers size={13} />
-                  <span>Multi-Wave Symbols Only ({multiWaveSymbolsCount} Tickers)</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-      {error && (
-        <div className="bg-rose-500/10 border border-rose-500/20 text-rose-200 p-4 rounded-xl">
-          {error}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="w-full py-24 flex flex-col items-center justify-center gap-3 text-white/50">
-          <RefreshCw className="animate-spin text-indigo-400" size={32} />
-          <p className="text-sm font-medium">Computing signal waves and forward candle trajectories...</p>
-        </div>
-      ) : (
-        <>
-          {/* Today's Top 3 Trigger Candidates Spotlight (5-Pillar Conviction Ranker) */}
-          {topConvictionCandidates.length > 0 && (
-            <div className="bg-gradient-to-br from-amber-500/[0.08] via-[#121218] to-emerald-500/[0.05] border border-amber-500/25 rounded-2xl p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
-                <div className="flex items-center gap-2.5">
-                  <span className="text-xl">🏆</span>
-                  <div>
-                    <h3 className="text-sm font-black uppercase tracking-wider text-amber-300">
-                      Today&apos;s Top 3 Trigger Candidates — 5-Pillar Conviction Ranker ({strategyEpisodeType === 'early_surf' ? 'Early Surf' : 'Qullamaggie'})
-                    </h3>
-                    <p className="text-xs text-white/50">
-                      Highest-probability setups scored across Sector Wind (20), ADR% Fuel (20), Tightness &amp; Vol Dry-Up (25), Stop R:R (20), and Catalyst/RS (15)
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-                {topConvictionCandidates.map((ep, idx) => {
-                  const conv = ep.conviction || {};
-                  const b = conv.breakdown || {};
-                  return (
-                    <div
-                      key={ep.id}
-                      onClick={() => setSelectedEpisode(ep)}
-                      className="bg-black/45 hover:bg-black/60 border border-white/10 hover:border-amber-400/40 rounded-xl p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-mono font-bold text-amber-400">#{idx + 1}</span>
-                            <span className="text-lg font-black text-white">{ep.symbol}</span>
-                            <ConvictionBadge ep={ep} />
-                            <MyTradeBadge myTrade={ep.my_trade} />
-                          </div>
-                          <div className="text-xs text-white/50 mt-0.5">
-                            {ep.sector}
-                            {conv.sector_rank ? ` (Sector Rank #${conv.sector_rank})` : ''} • Algo Score: <b>{ep.max_score}</b>
-                          </div>
-                        </div>
-
-                        <div className="text-right font-mono">
-                          <div className="text-sm font-bold text-white">${ep.latest_price ?? ep.entry_price ?? '—'}</div>
-                          <div className="text-[10px] text-emerald-300">
-                            Stop: ${conv.suggested_stop ?? '—'} ({conv.risk_pct ?? '—'}% risk)
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-5 gap-1.5 text-[10px] font-mono text-center">
-                        <div className="bg-white/5 rounded-lg py-1.5 border border-white/5">
-                          <div className="text-white/40">Sector</div>
-                          <div className="text-white font-bold">{b.sector?.score ?? 0}/20</div>
-                        </div>
-                        <div className="bg-white/5 rounded-lg py-1.5 border border-white/5">
-                          <div className="text-white/40">ADR%</div>
-                          <div className="text-white font-bold">{b.adr?.score ?? 0}/20</div>
-                        </div>
-                        <div className="bg-white/5 rounded-lg py-1.5 border border-white/5">
-                          <div className="text-white/40">Tight+Vol</div>
-                          <div className="text-white font-bold">{b.tight_vol?.score ?? 0}/25</div>
-                        </div>
-                        <div className="bg-white/5 rounded-lg py-1.5 border border-white/5">
-                          <div className="text-white/40">Stop/R:R</div>
-                          <div className="text-white font-bold">{b.risk?.score ?? 0}/20</div>
-                        </div>
-                        <div className="bg-white/5 rounded-lg py-1.5 border border-white/5">
-                          <div className="text-white/40">RS/Cat</div>
-                          <div className="text-white font-bold">{b.catalyst?.score ?? 0}/15</div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Executive KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
-            <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 min-h-[135px] flex flex-col justify-between">
-              <div className="flex items-center justify-between text-white/45 text-xs font-semibold uppercase">
-                <span>Evaluated Waves</span>
-                <Layers size={15} className="text-indigo-400" />
-              </div>
-              <div className="mt-2 flex flex-col justify-end">
-                <div className="h-9 flex items-baseline gap-2">
-                  <span className="text-3xl font-black text-white tracking-tight">{mainStats.evaluatedCount}</span>
-                  {pendingZeroDayCount > 0 && (
-                    <span className="text-xs font-mono text-amber-300/80" title="New signals from latest session awaiting 1+ forward trading days">
-                      (+{pendingZeroDayCount} new 0d)
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs text-white/45 mt-1 truncate">
-                  {filteredEpisodes.length} waves ({filteredSignalAlertCount} daily alerts)
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 min-h-[135px] flex flex-col justify-between">
-              <div className="flex items-center justify-between text-white/45 text-xs font-semibold uppercase">
-                <span>Win Rate ({HORIZON_CONFIG.find((h) => h.key === activeHorizon)?.short})</span>
-                <Award size={15} className="text-emerald-400" />
-              </div>
-              <div className="mt-2 flex flex-col justify-end">
-                <div className="h-9 flex items-baseline">
-                  <span className="text-3xl font-black text-emerald-400 tracking-tight">
-                    {mainStats.winRate.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="w-full h-1.5 bg-rose-500/30 rounded-full overflow-hidden mt-2">
-                  <div
-                    className="h-full bg-emerald-400 rounded-full"
-                    style={{ width: `${Math.min(100, Math.max(0, mainStats.winRate))}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 min-h-[135px] flex flex-col justify-between">
-              <div className="flex items-center justify-between text-white/45 text-xs font-semibold uppercase">
-                <span>Avg / Median Return</span>
-                <TrendingUp size={15} className="text-sky-400" />
-              </div>
-              <div className="mt-2 flex flex-col justify-end">
-                <div className="h-9 flex items-baseline">
-                  <span className={`text-3xl font-black tracking-tight ${getPctColor(mainStats.avgReturn)}`}>
-                    {formatPct(mainStats.avgReturn)}
-                  </span>
-                </div>
-                <div className="text-xs text-white/50 mt-1">
-                  Median: <span className={getPctColor(mainStats.medianReturn)}>{formatPct(mainStats.medianReturn)}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-emerald-500/[0.06] border border-emerald-500/20 rounded-2xl p-4 min-h-[135px] flex flex-col justify-between">
-              <div className="flex items-center justify-between text-emerald-300/70 text-xs font-semibold uppercase">
-                <span>Big Winners (≥ +10%)</span>
-                <Flame size={15} className="text-emerald-400" />
-              </div>
-              <div className="mt-2 flex flex-col justify-end">
-                <div className="h-9 flex items-baseline">
-                  <span className="text-3xl font-black text-emerald-300 tracking-tight">
-                    {mainStats.hit10Rate.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="text-xs text-emerald-200/60 mt-1 truncate">
-                  {mainStats.hit10Count || 0} waves ≥+10% • {mainStats.hit20Rate.toFixed(1)}% (≥+20%)
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-rose-500/[0.06] border border-rose-500/20 rounded-2xl p-4 min-h-[135px] flex flex-col justify-between">
-              <div className="flex items-center justify-between text-rose-300/70 text-xs font-semibold uppercase">
-                <span>{returnMode === 'peak' ? 'Deep Drawdown (≤ -10%)' : 'Deep Losses (≤ -10%)'}</span>
-                <AlertTriangle size={15} className="text-rose-400" />
-              </div>
-              <div className="mt-2 flex flex-col justify-end">
-                <div className="h-9 flex items-baseline">
-                  <span className="text-3xl font-black text-rose-300 tracking-tight">
-                    {mainStats.loss10Rate.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="text-xs text-rose-200/60 mt-1 truncate">
-                  {mainStats.loss10Count || 0} waves ≤-10% • {mainStats.loss5Rate.toFixed(1)}% (≤-5%)
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 min-h-[135px] flex flex-col justify-between">
-              <div className="flex items-center justify-between text-white/45 text-xs font-semibold uppercase">
-                <span>Avg Peak / Drawdown</span>
-                <Activity size={15} className="text-purple-400" />
-              </div>
-              <div className="mt-2 flex flex-col justify-end">
-                <div className="h-9 flex items-baseline gap-1.5 overflow-hidden">
-                  <span className="text-2xl font-black text-emerald-400 tracking-tight">
-                    {formatPct(mainStats.avgMfe, 1)}
-                  </span>
-                  <span className="text-white/30 text-lg">/</span>
-                  <span className="text-2xl font-black text-rose-400 tracking-tight">
-                    {formatPct(mainStats.avgMae, 1)}
-                  </span>
-                </div>
-                <div className="text-xs text-white/45 mt-1 truncate">
-                  MFE/MAE Asymmetry:{' '}
-                  <span className="text-white font-bold">
-                    {mainStats.avgMae < 0 && mainStats.avgMfe > 0
-                      ? `${(mainStats.avgMfe / Math.abs(mainStats.avgMae)).toFixed(2)}x`
-                      : '—'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Section 1: Return Distribution & Multi-Horizon Matrix */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Return Distribution Histogram (5 cols) */}
-            <div className="lg:col-span-5 bg-white/[0.03] border border-white/10 rounded-2xl p-6 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                    <BarChart3 size={18} className="text-indigo-400" />
-                    <span>Return Distribution ({activeHorizonLabel})</span>
-                  </h3>
-                  {selectedBucketId && (
-                    <button
-                      onClick={() => setSelectedBucketId(null)}
-                      className="text-xs text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
-                    >
-                      Clear Filter
-                    </button>
-                  )}
-                </div>
-                <p className="text-xs text-white/45 mb-5">
-                  Percentage of analyses landing in each return bucket. Click any bar to filter the episode table below.
-                </p>
-
-                <div className="space-y-3.5">
-                  {mainStats.buckets.map((b) => {
-                    const isSelected = selectedBucketId === b.id;
-                    return (
-                      <div
-                        key={b.id}
-                        onClick={() => setSelectedBucketId(isSelected ? null : b.id)}
-                        className={`p-3 rounded-xl border transition-all cursor-pointer ${
-                          isSelected
-                            ? `${b.bgSoft} ${b.border} ring-1 ring-indigo-400`
-                            : 'bg-black/30 border-white/5 hover:border-white/15'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between text-xs mb-1.5">
-                          <span className={`font-bold ${b.text}`}>{b.label}</span>
-                          <span className="font-mono text-white/90 font-bold">
-                            {b.pct.toFixed(1)}%{' '}
-                            <span className="text-white/40 font-normal">({b.count} waves)</span>
-                          </span>
-                        </div>
-                        <div className="w-full h-2.5 bg-white/5 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full ${b.color} rounded-full transition-all duration-500`}
-                            style={{ width: `${Math.max(b.count > 0 ? 2 : 0, b.pct)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="mt-5 pt-4 border-t border-white/10 text-xs text-white/60 flex items-center justify-between">
-                <span>
-                  Summary: <strong className="text-emerald-300">{mainStats.hit10Rate.toFixed(1)}%</strong> of signals gained +10% or more, while{' '}
-                  <strong className="text-rose-300">{mainStats.loss10Rate.toFixed(1)}%</strong> dropped -10% or worse.
-                </span>
-              </div>
-            </div>
-
-            {/* Multi-Horizon Comparison Matrix (7 cols) */}
-            <div className="lg:col-span-7 bg-white/[0.03] border border-white/10 rounded-2xl p-6 flex flex-col justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-white flex items-center gap-2 mb-1">
-                  <Calendar size={18} className="text-indigo-400" />
-                  <span>Multi-Horizon Performance Matrix (3D • 1W • 1M • 3M)</span>
-                </h3>
-                <p className="text-xs text-white/45 mb-5">
-                  Side-by-side comparison of win rate, average/median return, and outlier hit rates across all forward holding periods.
-                </p>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-white/10 text-[11px] uppercase text-white/45">
-                        <th className="py-3 px-3">Horizon</th>
-                        <th className="py-3 px-3 text-right">Waves</th>
-                        <th className="py-3 px-3 text-right">Win Rate</th>
-                        <th className="py-3 px-3 text-right">Avg Return</th>
-                        <th className="py-3 px-3 text-right">Median</th>
-                        <th className="py-3 px-3 text-right text-emerald-300">≥ +10% Hit</th>
-                        <th className="py-3 px-3 text-right text-emerald-300">≥ +20% Hit</th>
-                        <th className="py-3 px-3 text-right text-rose-300">≤ -10% Drop</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5 text-sm">
-                      {horizonMatrix.map((row) => {
-                        const st = row.stats;
-                        const isCurrent = activeHorizon === row.key;
-                        return (
-                          <tr
-                            key={row.key}
-                            onClick={() => setActiveHorizon(row.key)}
-                            className={`transition-colors cursor-pointer ${
-                              isCurrent ? 'bg-indigo-500/15' : 'hover:bg-white/5'
-                            }`}
-                          >
-                            <td className="py-3.5 px-3 font-bold text-white flex items-center gap-2">
-                              <span
-                                className={`w-2 h-2 rounded-full ${
-                                  isCurrent ? 'bg-indigo-400' : 'bg-white/20'
-                                }`}
-                              />
-                              <span>{row.label}</span>
-                            </td>
-                            <td className="py-3.5 px-3 text-right font-mono text-white/70">
-                              {st.evaluatedCount}
-                            </td>
-                            <td className="py-3.5 px-3 text-right font-mono font-bold text-white">
-                              {st.winRate.toFixed(1)}%
-                            </td>
-                            <td className={`py-3.5 px-3 text-right font-mono ${getPctColor(st.avgReturn)}`}>
-                              {formatPct(st.avgReturn)}
-                            </td>
-                            <td className={`py-3.5 px-3 text-right font-mono ${getPctColor(st.medianReturn)}`}>
-                              {formatPct(st.medianReturn)}
-                            </td>
-                            <td className="py-3.5 px-3 text-right font-mono font-bold text-emerald-300">
-                              {st.hit10Rate.toFixed(1)}%{' '}
-                              <span className="text-[11px] text-white/35 font-normal">({st.hit10Count || 0})</span>
-                            </td>
-                            <td className="py-3.5 px-3 text-right font-mono font-semibold text-emerald-400/90">
-                              {st.hit20Rate.toFixed(1)}%{' '}
-                              <span className="text-[11px] text-white/35 font-normal">({st.hit20Count || 0})</span>
-                            </td>
-                            <td className="py-3.5 px-3 text-right font-mono font-semibold text-rose-400">
-                              {st.loss10Rate.toFixed(1)}%{' '}
-                              <span className="text-[11px] text-white/35 font-normal">({st.loss10Count || 0})</span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Post-Signal Average Trajectory Curve SVG */}
-              {trajectoryCurve.length > 1 && (
-                <div className="mt-6 pt-5 border-t border-white/10">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div>
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-white/70">
-                        Average Post-Signal Trajectory Curve — {returnMode === 'peak' ? 'Running Peak Gain (MFE)' : 'Close Return'} (Day 1 to Day 25)
-                      </h4>
-                      <p className="text-[11px] text-white/40">
-                        {returnMode === 'peak'
-                          ? 'Average cumulative highest peak gain reached up to each trading day post-signal'
-                          : 'Average cumulative close return path across trading days following initial signal detection'}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3 text-[11px]">
-                      <span className="flex items-center gap-1 text-emerald-300">
-                        <span className="w-2.5 h-0.5 bg-emerald-400 inline-block" /> Candidate Avg
-                      </span>
-                      <span className="flex items-center gap-1 text-indigo-300">
-                        <span className="w-2.5 h-0.5 bg-indigo-400 inline-block" /> All Signals Avg
-                      </span>
-                      <span className="flex items-center gap-1 text-amber-300">
-                        <span className="w-2.5 h-0.5 bg-amber-400 inline-block" /> Watch Avg
-                      </span>
-                    </div>
-                  </div>
-
-                  <TrajectoryChart points={trajectoryCurve} />
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Section 2: What Works vs What Doesn't (Factor Attribution Matrix) */}
-          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-6">
-            <div className="mb-5">
-              <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                <Zap size={20} className="text-amber-400" />
-                <span>What Works vs What Doesn&apos;t — Technical Factor Attribution ({activeHorizonLabel})</span>
-              </h3>
-              <p className="text-xs text-white/45 mt-1">
-                Unbiased entry-day factor attribution across signal statuses, 5-Pillar Conviction tiers, initial entry score tiers, and technical criteria.
+              <p className="text-xs text-white/45 mt-0.5">
+                +%0.5 veya +%1 yükselenler <b>kazanan sayılmaz</b>. Sadece stoba değmeden önce gerçek hedefi vuranlar ölçülür.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="md:col-span-2">
-                <FactorCard
-                  title="1. 5-Pillar Conviction Ranker Tiers (A+ Prime • A Strong • B Solid • C Watch)"
-                  subtitle="Forward returns grouped by composite 5-Pillar Conviction Tier (Sector Wind + ADR% Fuel + Tightness/Vol + Stop R:R + Catalyst/RS)"
-                  rows={factorAnalysis.byConviction}
-                />
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-white/50 font-semibold">Stop Limiti:</span>
+                <div className="flex gap-1 bg-black/40 p-1 rounded-xl border border-white/10">
+                  {[5, 7].map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setStopLossPct(s)}
+                      className={`px-3 py-1 rounded-lg font-mono font-bold transition-all cursor-pointer ${
+                        stopLossPct === s
+                          ? 'bg-rose-600 text-white'
+                          : 'text-white/60 hover:text-white'
+                      }`}
+                    >
+                      -%{s} Stop
+                    </button>
+                  ))}
+                </div>
               </div>
-              <FactorCard
-                title="2. Signal Status & Upgrade Bias Audit"
-                subtitle="Direct Candidates vs Initial Watch vs Watch → Candidate (measured both from Upgrade Day and Day 1)"
-                rows={factorAnalysis.byStatus}
-              />
-              <FactorCard
-                title="3. Entry-Day Score Tiers (Unbiased Initial Score)"
-                subtitle="Forward returns grouped strictly by the score on Day 1 of the wave (no future peak-score leakage)"
-                rows={factorAnalysis.byScore}
-              />
-              <FactorCard
-                title={
-                  strategyEpisodeType === 'early_surf'
-                    ? '4. Early Surf Mechanics (SMA50 Pinch, EMA Surf & RSI)'
-                    : '4. Technical Setup Mechanics (Tightness, Volume & RS)'
-                }
-                subtitle={
-                  strategyEpisodeType === 'early_surf'
-                    ? 'Impact of SMA50 proximity, EMA10 > EMA20 streak, RSI sweet spot, and tight candles'
-                    : 'Impact of price tightness, volume dry-up, and high relative strength on swing returns'
-                }
-                rows={factorAnalysis.bySetupMechanics}
-              />
-              <FactorCard
-                title={
-                  strategyEpisodeType === 'early_surf'
-                    ? '5. ADR Fuel, RVOL Quietness & Alert Persistence'
-                    : '5. Alert Persistence & Moving Average Extension'
-                }
-                subtitle={
-                  strategyEpisodeType === 'early_surf'
-                    ? 'Performance by ADR% fuel capacity, quiet RVOL contraction, and multi-day persistence'
-                    : 'Multi-day persistent alert streaks vs single-day alerts & low-extension entries'
-                }
-                rows={factorAnalysis.byPersistence}
-              />
+
+              <div className="flex items-center gap-2">
+                <span className="text-white/50 font-semibold">Best Performers Alt Sınırı:</span>
+                <div className="flex gap-1 bg-black/40 p-1 rounded-xl border border-white/10">
+                  {[5, 10, 15].map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setMinWinPct(w)}
+                      className={`px-3 py-1 rounded-lg font-mono font-bold transition-all cursor-pointer ${
+                        minWinPct === w
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-white/60 hover:text-white'
+                      }`}
+                    >
+                      +%{w}+
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 4 Crystal-Clear Outcome Cards (15 Trading Days First-Touch) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-emerald-500/[0.06] border border-emerald-500/25 rounded-2xl p-5">
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                🚀 +%5 Üzeri Kazananlar
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-3xl font-mono font-black text-emerald-300">
+                  %{realPerf.m5.winRate}
+                </span>
+                <span className="text-xs font-mono text-white/60">
+                  ({realPerf.m5.wins} / {realPerf.m5.evaluated} hisse)
+                </span>
+              </div>
+              <div className="mt-2 text-xs text-white/65 space-y-0.5">
+                <div>
+                  Ort. Süre: <b className="text-white font-mono">{realPerf.m5.avgWinDays ?? '—'} iş günü</b>
+                </div>
+                <div>
+                  Ort. Zirve: <b className="text-emerald-300 font-mono">+{realPerf.m5.avgWinPeak ?? 0}%</b>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-cyan-500/[0.06] border border-cyan-500/25 rounded-2xl p-5">
+              <div className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                🔥 +%10 Üzeri Büyük Kazananlar
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-3xl font-mono font-black text-cyan-300">
+                  %{realPerf.m10.winRate}
+                </span>
+                <span className="text-xs font-mono text-white/60">
+                  ({realPerf.m10.wins} / {realPerf.m10.evaluated} hisse)
+                </span>
+              </div>
+              <div className="mt-2 text-xs text-white/65 space-y-0.5">
+                <div>
+                  Ort. Süre: <b className="text-white font-mono">{realPerf.m10.avgWinDays ?? '—'} iş günü</b>
+                </div>
+                <div>
+                  Ort. Zirve: <b className="text-cyan-300 font-mono">+{realPerf.m10.avgWinPeak ?? 0}%</b>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-rose-500/[0.06] border border-rose-500/25 rounded-2xl p-5">
+              <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
+                🛑 Önce -%{stopLossPct} Stoba Değenler
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-3xl font-mono font-black text-rose-300">
+                  %{realPerf.m5.stopRate}
+                </span>
+                <span className="text-xs font-mono text-white/60">
+                  ({realPerf.m5.stops} / {realPerf.m5.evaluated} hisse)
+                </span>
+              </div>
+              <div className="mt-2 text-xs text-white/65 space-y-0.5">
+                <div>
+                  Ort. Stop Süresi: <b className="text-white font-mono">{realPerf.m5.avgStopDays ?? '—'} iş günü</b>
+                </div>
+                <div className="text-white/45">+%5 görmeden stoba indi</div>
+              </div>
+            </div>
+
+            <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5">
+              <div className="text-xs font-bold uppercase tracking-wider text-white/60">
+                😐 Ölü Para / Gürültü
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-3xl font-mono font-black text-white/80">
+                  %{realPerf.m5.noiseRate}
+                </span>
+                <span className="text-xs font-mono text-white/50">
+                  ({realPerf.m5.noise} / {realPerf.m5.evaluated} hisse)
+                </span>
+              </div>
+              <div className="mt-2 text-xs text-white/50 space-y-0.5">
+                <div>Ne +%5 yaptı ne -%{stopLossPct} stop oldu</div>
+                <div>Kazanan sayılmaz (elenmiş gürültü)</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Clean Time-Based Summary Table: How much did it gain in how many days? */}
+          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5">
+            <div className="mb-3">
+              <h3 className="text-base font-bold text-white">
+                Süreye Göre Gerçek Sonuçlar (Stoba Değmeden Önce)
+              </h3>
+              <p className="text-xs text-white/45">
+                Seçili dönemdeki sinyallerin 3 gün, 1 hafta, 2 hafta ve 1 ay içinde -%{stopLossPct} stoba değmeden +%5 ve +%10 vurma oranları
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="text-[11px] uppercase tracking-wider text-white/45 border-b border-white/10">
+                    <th className="py-2.5 px-3">Süre</th>
+                    <th className="py-2.5 px-3 text-right">Toplam Sinyal</th>
+                    <th className="py-2.5 px-3 text-right text-emerald-300">+%5 Üzeri Yapan</th>
+                    <th className="py-2.5 px-3 text-right">+%5 Ort. Gün</th>
+                    <th className="py-2.5 px-3 text-right text-cyan-300">+%10 Üzeri Yapan</th>
+                    <th className="py-2.5 px-3 text-right">+%10 Ort. Gün</th>
+                    <th className="py-2.5 px-3 text-right text-rose-300">-%{stopLossPct} Stop Olan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {realPerf.byWindow.map((w) => (
+                    <tr key={w.days} className="border-b border-white/5 hover:bg-white/[0.03]">
+                      <td className="py-3 px-3 font-bold text-white">{w.label}</td>
+                      <td className="py-3 px-3 text-right font-mono text-white/70">{w.evaluated}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-emerald-300">
+                        {w.win5} <span className="text-white/50">(%{w.win5Pct})</span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-white/75">
+                        {w.avgDays5 != null ? w.avgDays5 + 'g' : '—'}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-cyan-300">
+                        {w.win10} <span className="text-white/50">(%{w.win10Pct})</span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-white/75">
+                        {w.avgDays10 != null ? w.avgDays10 + 'g' : '—'}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-rose-300">
+                        {w.stops} <span className="text-white/50">(%{w.stopPct})</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -2633,10 +2256,10 @@ export default function AnalysisPerformancePage() {
                 <div>
                   <h3 className="text-lg font-bold text-emerald-300 flex items-center gap-2">
                     <Award size={18} />
-                    <span>Best Performers (Hall of Fame • {activeHorizonLabel})</span>
+                    <span>Best Performers (En Az +%{minWinPct} Yapanlar)</span>
                   </h3>
                   <p className="text-xs text-white/45">
-                    Top-performing signal waves for the selected horizon and return mode
+                    Sadece +%{minWinPct} ve üzeri zirve yapan gerçek kazananlar (ufak +%1 gürültüler elendi)
                   </p>
                 </div>
               </div>
@@ -2723,7 +2346,7 @@ export default function AnalysisPerformancePage() {
                 <div>
                   <h3 className="text-lg font-bold text-rose-300 flex items-center gap-2">
                     <TrendingDown size={18} />
-                    <span>Worst Performers (Hall of Shame • {activeHorizonLabel})</span>
+                    <span>Worst Performers (En Çok Kaybettirenler)</span>
                   </h3>
                   <p className="text-xs text-white/45">
                     Lowest-performing / failed signal waves for the selected horizon
@@ -3092,8 +2715,6 @@ export default function AnalysisPerformancePage() {
               </table>
             </div>
           </div>
-        </>
-      )}
         </>
       )}
 
