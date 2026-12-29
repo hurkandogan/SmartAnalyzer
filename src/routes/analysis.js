@@ -111,7 +111,7 @@ analysisRoutes.get('/', async (c) => {
 
       let conviction = null;
       if (
-        (row.analysis_type === 'qullamaggie' || row.analysis_type === 'early_surf') &&
+        row.analysis_type === 'qullamaggie' &&
         (row.status === 'candidate' || row.status === 'watch') &&
         Number(row.score) > 0
       ) {

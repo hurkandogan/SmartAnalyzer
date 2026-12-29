@@ -75,7 +75,6 @@ export async function getAnalysisCandidatesAction() {
       const data = doc.data();
       if (data.analysis) {
         const qulla = data.analysis.qullamaggie;
-        const earlySurf = data.analysis.early_surf;
         const ep = data.analysis.episodic_pivot;
 
         const hasValidQulla =
@@ -83,17 +82,12 @@ export async function getAnalysisCandidatesAction() {
           (qulla.status === 'candidate' || qulla.status === 'watch') &&
           (Number(qulla.score) || 0) > 0;
 
-        const hasValidEarlySurf =
-          earlySurf &&
-          (earlySurf.status === 'candidate' || earlySurf.status === 'watch') &&
-          (Number(earlySurf.score) || 0) > 0;
-
         const hasValidEp =
           ep &&
           (ep.status === 'candidate' || ep.status === 'watch') &&
           (Number(ep.score) || 0) > 0;
 
-        if (!hasValidQulla && !hasValidEarlySurf && !hasValidEp) {
+        if (!hasValidQulla && !hasValidEp) {
           return;
         }
 

@@ -136,7 +136,7 @@ interface MarketStatusTabProps {
   assets?: any[];
   subTab: 'overview' | 'sectors' | 'internals' | 'crypto';
   onSubTabChange: (t: 'overview' | 'sectors' | 'internals' | 'crypto') => void;
-  onNavigateTab?: (tab: 'active' | 'early_surf') => void;
+  onNavigateTab?: (tab: 'active') => void;
   onSelectSector?: (selection: SectorFilterSelection) => void;
 }
 
@@ -227,15 +227,13 @@ export default function MarketStatusTab({
     let cnt = 0;
     for (const a of assets) {
       const q = a?.analysis?.qullamaggie;
-      const es = a?.analysis?.early_surf;
       const ep = a?.analysis?.episodic_pivot;
       const hasAny =
         (q && Number(q.score) > 0 && (q.status === 'candidate' || q.status === 'watch')) ||
-        (es && Number(es.score) > 0 && (es.status === 'candidate' || es.status === 'watch')) ||
         (ep && Number(ep.score) > 0 && (ep.status === 'candidate' || ep.status === 'watch'));
       if (!hasAny) continue;
       const sec = String(
-        q?.sector || es?.sector || ep?.sector || a?.analysis?.sector || ''
+        q?.sector || ep?.sector || a?.analysis?.sector || ''
       ).toLowerCase();
       if (sec && kws.some((kw) => sec.includes(kw))) cnt++;
     }
@@ -1453,30 +1451,6 @@ export default function MarketStatusTab({
                   className="mt-2 w-full py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-xs font-bold text-indigo-300 cursor-pointer transition-all"
                 >
                   Open Qullamaggie &rarr;
-                </button>
-              )}
-            </div>
-
-            <div className="bg-base-300/60 border border-cyan-500/25 rounded-xl p-3 flex flex-col justify-between">
-              <div className="text-xs font-bold text-cyan-400">🌊 Early Surf (Ph 1 &amp; 2)</div>
-              <div className="text-2xl font-mono font-black mt-1">
-                {setups.early_surf?.active_total ?? 0}{' '}
-                <span className="text-xs font-normal opacity-60">active</span>
-              </div>
-              <div className="text-[11px] opacity-70 font-mono mt-1">
-                Ph1: <b className="text-cyan-400">{setups.early_surf?.phase_1_pre_cross ?? 0}</b> • Ph2:{' '}
-                <b className="text-emerald-400">{setups.early_surf?.phase_2_bridge_cross ?? 0}</b>
-              </div>
-              <div className="text-[11px] text-emerald-400 font-mono mt-0.5">
-                Sweet Spot (70–88): <b>{setups.early_surf?.sweet_spot_70_88 ?? 0}</b>
-              </div>
-              {onNavigateTab && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('early_surf')}
-                  className="mt-2 w-full py-1.5 rounded-lg bg-cyan-600/30 hover:bg-cyan-600/50 border border-cyan-500/40 text-xs font-bold text-cyan-300 cursor-pointer transition-all"
-                >
-                  Open Early Surf &rarr;
                 </button>
               )}
             </div>

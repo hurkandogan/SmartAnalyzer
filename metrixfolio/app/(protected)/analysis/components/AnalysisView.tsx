@@ -1039,19 +1039,6 @@ export default function AnalysisView({
 
           <button
             type="button"
-            onClick={() => setActiveTab('early_surf')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'early_surf'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'opacity-70 hover:opacity-100'
-            }`}
-          >
-            <span className="text-sm leading-none">🌊</span>
-            <span>Early Surf ({counts.esTotal})</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setActiveTab('episodic_pivot')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'episodic_pivot'

@@ -36,7 +36,7 @@ export default async function AnalysisPage() {
             Analysis &amp; Swing Desk
           </h1>
           <p className="opacity-70 max-w-3xl text-xs md:text-sm">
-            Live market regime &amp; options cockpit, active Qullamaggie &amp; Early Surf setups, portfolio risk budget gauge, and trade execution tracker.
+            Live market regime &amp; options cockpit, active Qullamaggie setups, portfolio risk budget gauge, and trade execution tracker.
           </p>
         </div>
 

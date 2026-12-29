@@ -6,6 +6,7 @@ import UniversePage from './pages/UniversePage';
 import SymbolAnalysisPage from './pages/SymbolAnalysisPage';
 import SymbolDataPage from './pages/SymbolDataPage';
 import AnalysisPerformancePage from './pages/AnalysisPerformancePage';
+import PaperBotPage from './pages/PaperBotPage';
 
 function AppShell() {
   const location = useLocation();
@@ -76,6 +77,7 @@ function AppShell() {
           } />
           <Route path="/universe" element={<UniversePage />} />
           <Route path="/performance" element={<AnalysisPerformancePage />} />
+          <Route path="/paper-bot" element={<PaperBotPage />} />
           <Route path="/analysis/:symbol" element={<SymbolAnalysisPage />} />
           <Route path="/data/:symbol" element={<SymbolDataPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

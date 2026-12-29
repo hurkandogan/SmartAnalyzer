@@ -160,20 +160,46 @@ class SyncService:
             duration = "1 Y"
             result["messages"].append("No existing candles, fetching 1 year history.")
             
-        # 2. Fetch candles
-        candles = await self.ibkr.get_historical_candles(symbol, duration=duration)
+        # 2. Fetch candles & strip any NaN / Inf / <=0 bars (never allow NaN into Postgres)
+        def _sanitize_candles(raw_list):
+            clean = []
+            for item in (raw_list or []):
+                try:
+                    o = float(item.get("open"))
+                    h = float(item.get("high"))
+                    l = float(item.get("low"))
+                    c = float(item.get("close"))
+                    v = float(item.get("volume", 0) or 0)
+                    if not all(math.isfinite(x) and x > 0 for x in (o, h, l, c)):
+                        continue
+                    if not math.isfinite(v) or v < 0:
+                        v = 0.0
+                    clean.append({
+                        "date": item["date"],
+                        "open": o,
+                        "high": h,
+                        "low": l,
+                        "close": c,
+                        "volume": int(v),
+                    })
+                except (TypeError, ValueError, KeyError):
+                    continue
+            return clean
+
+        candles = _sanitize_candles(await self.ibkr.get_historical_candles(symbol, duration=duration))
         if not candles:
-            candles = self.yahoo.get_historical_candles(symbol, period="1y" if needs_full_history else "5d")
+            candles = _sanitize_candles(self.yahoo.get_historical_candles(symbol, period="1y" if needs_full_history else "5d"))
             
         if not candles:
             result["status"] = "error"
-            result["messages"].append("Failed to fetch price history.")
+            result["messages"].append("Failed to fetch valid price history.")
             return result
             
         # 3. Check for split/dividend discrepancies if we already had data
         if not needs_full_history and latest_candle:
+            cached_close_valid = latest_candle.close is not None and math.isfinite(latest_candle.close) and latest_candle.close > 0
             cached_dict = {"date": latest_candle.date.strftime("%Y-%m-%d"), "close": latest_candle.close}
-            has_split = self.analytics.check_splits_and_dividends(cached_dict, candles)
+            has_split = (not cached_close_valid) or self.analytics.check_splits_and_dividends(cached_dict, candles)
             
             if has_split:
                 result["messages"].append("Split or dividend detected. Wiping history and refetching 1 year.")
@@ -182,9 +208,13 @@ class SyncService:
                 db.commit()
                 
                 # Refetch 1 year
-                candles = await self.ibkr.get_historical_candles(symbol, duration="1 Y")
+                candles = _sanitize_candles(await self.ibkr.get_historical_candles(symbol, duration="1 Y"))
                 if not candles:
-                    candles = self.yahoo.get_historical_candles(symbol, period="1y")
+                    candles = _sanitize_candles(self.yahoo.get_historical_candles(symbol, period="1y"))
+                if not candles:
+                    result["status"] = "error"
+                    result["messages"].append("Failed to refetch clean 1y history after split/NaN wipe.")
+                    return result
                 needs_full_history = True
                 latest_candle = None # Reset so we insert everything
                 

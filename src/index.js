@@ -17,6 +17,7 @@ import { logger } from './utils/logger.js';
 import { pythonClient } from './services/pythonClient.js';
 
 import { dataRoutes } from './routes/data.js';
+import { paperBotRoutes } from './routes/paperBot.js';
 
 const app = new Hono();
 
@@ -38,6 +39,7 @@ app.route('/api/watchlist', watchlistRoutes);
 app.route('/api/screener', screenerRoutes);
 app.route('/api/analysis', analysisRoutes);
 app.route('/api/data', dataRoutes);
+app.route('/api/paper-bot', paperBotRoutes);
 
 app.get('/api/ticker-data', async (c) => {
   const symbol = c.req.query('symbol');

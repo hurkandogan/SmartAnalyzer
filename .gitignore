@@ -48,3 +48,6 @@ wheels/
 !.yarn/plugins
 !.yarn/releases
 !.yarn/versions
+
+# Local Paper Bot state & caches
+data/

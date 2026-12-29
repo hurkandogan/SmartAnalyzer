@@ -52,6 +52,16 @@ export async function sendPublicTelegram(text) {
 }
 
 /**
+ * Send a private message strictly to the primary owner's .env private Telegram DM.
+ * Zero Firestore reads/writes — used by local-only tools like the Autonomous Paper Bot.
+ */
+export async function sendOwnerPrivateTelegram(text) {
+  const token = process.env.TELEGRAM_PRIVATE_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_PRIVATE_CHAT_ID;
+  return postTelegramMessage(token, chatId, text);
+}
+
+/**
  * Send a private portfolio / position alert strictly to a specific user's Telegram.
  * Checks Firestore users/{userId}/configuration/telegram first, then falls back
  * to .env TELEGRAM_PRIVATE_* for the primary owner (FIREBASE_USER_ID).

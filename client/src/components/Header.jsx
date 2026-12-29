@@ -7,7 +7,8 @@ export default function Header({ connected, refreshing, onRefresh }) {
   const location = useLocation();
   const activePage = location.pathname === '/' ? 'dashboard' : 
                      location.pathname === '/universe' ? 'universe' :
-                     location.pathname === '/performance' ? 'performance' : '';
+                     location.pathname === '/performance' ? 'performance' :
+                     location.pathname === '/paper-bot' ? 'paper-bot' : '';
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50 px-6 py-4 flex justify-between items-center bg-base-300/30 backdrop-blur-md border-b border-white/5">
@@ -47,6 +48,15 @@ export default function Header({ connected, refreshing, onRefresh }) {
           )}
         >
           Performance Lab
+        </Link>
+        <Link
+          to="/paper-bot"
+          className={cn(
+            "px-4 py-1.5 rounded-md text-sm font-medium transition-all duration-200",
+            activePage === 'paper-bot' ? "bg-emerald-600 text-white shadow" : "text-white/60 hover:text-white/90 hover:bg-white/5"
+          )}
+        >
+          🤖 Paper Bot
         </Link>
       </div>
 

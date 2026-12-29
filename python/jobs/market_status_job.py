@@ -730,12 +730,6 @@ def compute_database_breadth_and_setups():
             qulla_watch = 0
             qulla_sweetspot = 0
 
-            es_candidates = 0
-            es_watch = 0
-            es_sweetspot = 0
-            es_phase1 = 0
-            es_phase2 = 0
-
             wheel_pass_total = 0
 
             for r in score_rows:
@@ -758,19 +752,6 @@ def compute_database_breadth_and_setups():
                         qulla_watch += 1
                     if 70 <= sc <= 88:
                         qulla_sweetspot += 1
-
-                elif atype == "early_surf" and st in ("candidate", "watch") and sc > 0:
-                    if st == "candidate":
-                        es_candidates += 1
-                    else:
-                        es_watch += 1
-                    if 70 <= sc <= 88:
-                        es_sweetspot += 1
-                    phase = reason.get("surf_phase") or (reason.get("metrics") or {}).get("surf_phase") or ""
-                    if "phase_1" in str(phase):
-                        es_phase1 += 1
-                    elif "phase_2" in str(phase):
-                        es_phase2 += 1
 
                 elif atype == "fundamentals":
                     if reason.get("wheel_fit") == "pass":
@@ -818,14 +799,6 @@ def compute_database_breadth_and_setups():
                     "candidates": qulla_candidates,
                     "watch": qulla_watch,
                     "sweet_spot_70_88": qulla_sweetspot,
-                },
-                "early_surf": {
-                    "active_total": es_candidates + es_watch,
-                    "candidates": es_candidates,
-                    "watch": es_watch,
-                    "sweet_spot_70_88": es_sweetspot,
-                    "phase_1_pre_cross": es_phase1,
-                    "phase_2_bridge_cross": es_phase2,
                 },
                 "options_wheel": {
                     "wheel_fit_pass_count": wheel_pass_total,
@@ -892,10 +865,10 @@ def compute_overall_regime(indices: dict, rotation: dict, breadth: dict, options
         overall_light = "green"
         regime_code = "FULL_BULL_SURF"
         regime_title = "BULL SURF ENVIRONMENT — GREEN LIGHT"
-        headline = "Indices and internal market breadth are aligned upward. High-probability environment for swing breakouts and Early Surf entries."
+        headline = "Indices and internal market breadth are aligned upward. High-probability environment for Qullamaggie swing breakouts."
         max_positions = "4 – 5 Positions (Full Deployment)"
         risk_per_trade = "1.0% Equity per Trade (1R)"
-        swing_playbook = "Focus on Day-1 Candidate upgrades (Score 70–88) in Phase 1/2 Early Surf and tight Qullamaggie flags. Trail winners with EMA20 (-0.5%)."
+        swing_playbook = "Focus on A+/A Qullamaggie tight flags in leading/improving sectors. Trail winners with EMA10/EMA20."
     elif total_score >= 42.0 and not (qqq_spy_both_red and breadth.get("pct_above_ema20", 50) < 48):
         overall_light = "yellow"
         regime_code = "SELECTIVE_ROTATION_CHOP"
@@ -906,7 +879,7 @@ def compute_overall_regime(indices: dict, rotation: dict, breadth: dict, options
             headline = "Mixed market internals or sharp single-day breadth pullback. Breakouts face higher intraday whipsaw risk."
         max_positions = "1 – 2 Positions Max (Half Exposure)"
         risk_per_trade = "0.5% Equity per Trade (0.5R)"
-        swing_playbook = "Avoid extended breakouts (90+ score) and lagging tech if QQQ < EMA20. Only take A+ Early Surf Phase 1/2 turnarounds in leading sectors with tight EMA20 stops."
+        swing_playbook = "Avoid extended breakouts and weak/lagging sectors. Only take A+ Qullamaggie tight setups in leading sectors with strict stops."
     else:
         overall_light = "red"
         regime_code = "DEFENSIVE_CORRECTION"

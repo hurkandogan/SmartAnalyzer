@@ -1,4 +1,5 @@
 import logging
+import math
 import pandas as pd
 import numpy as np
 from typing import List, Dict, Any, Optional, Tuple
@@ -115,7 +116,7 @@ class AnalyticsService:
         """
         target_date = cached_candle.get("date")
         cached_close = cached_candle.get("close")
-        if not target_date or cached_close is None:
+        if not target_date or cached_close is None or not math.isfinite(cached_close) or cached_close <= 0:
             return False
             
         # Find the matching date in the live candles
@@ -124,7 +125,7 @@ class AnalyticsService:
             return False
             
         live_close = live_match.get("close")
-        if live_close is None:
+        if live_close is None or not math.isfinite(live_close) or live_close <= 0:
             return False
             
         # Discrepancy greater than 0.5% indicates adjustment (split/dividend/etc.)

@@ -236,12 +236,6 @@ export default function AnalysisTable() {
             Qullamaggie
           </button>
           <button
-            className={`tab ${activeTab === 'early_surf' ? 'bg-cyan-600 text-white font-bold rounded' : 'text-white/60'}`}
-            onClick={() => setActiveTab('early_surf')}
-          >
-            Early Surf
-          </button>
-          <button
             className={`tab ${activeTab === 'fundamentals' ? 'bg-indigo-600 text-white font-bold rounded' : 'text-white/60'}`}
             onClick={() => setActiveTab('fundamentals')}
           >

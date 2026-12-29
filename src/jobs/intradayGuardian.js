@@ -342,7 +342,6 @@ export async function runBreakoutWatcher({ force = false } = {}) {
   for (const d of activeDocs) {
     const sym = d.symbol;
     const q = d.analysis?.qullamaggie;
-    const es = d.analysis?.early_surf;
     const avgVol = Number(d.technicals?.avg_volume || 0);
 
     if (q && q.lifecycle_status === 'active' && q.status === 'candidate' && q.conviction_tier === 'A+') {
@@ -353,15 +352,6 @@ export async function runBreakoutWatcher({ force = false } = {}) {
         pivotHigh: Number(r.pivot_high || 0),
         stop: Number(q.suggested_stop || 0),
         riskPct: Number(q.risk_pct || 0),
-        avgVol,
-      });
-    } else if (es && es.lifecycle_status === 'active' && es.status === 'candidate' && es.conviction_tier === 'A+') {
-      candidates.push({
-        symbol: sym,
-        type: 'Early Surf',
-        pivotHigh: 0,
-        stop: Number(es.suggested_stop || 0),
-        riskPct: Number(es.risk_pct || 0),
         avgVol,
       });
     }

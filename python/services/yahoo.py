@@ -240,13 +240,24 @@ class YahooService:
             
             result = []
             for index, row in hist.iterrows():
+                o = float(row["Open"])
+                h = float(row["High"])
+                l = float(row["Low"])
+                c = float(row["Close"])
+                v_raw = row["Volume"]
+                if (
+                    pd.isna(o) or pd.isna(h) or pd.isna(l) or pd.isna(c)
+                    or o <= 0 or h <= 0 or l <= 0 or c <= 0
+                ):
+                    continue
+                v = 0 if pd.isna(v_raw) else int(v_raw)
                 result.append({
                     "date": index.strftime("%Y-%m-%d"),
-                    "open": float(row["Open"]),
-                    "high": float(row["High"]),
-                    "low": float(row["Low"]),
-                    "close": float(row["Close"]),
-                    "volume": int(row["Volume"])
+                    "open": o,
+                    "high": h,
+                    "low": l,
+                    "close": c,
+                    "volume": max(0, v)
                 })
             return result
         except Exception as e:

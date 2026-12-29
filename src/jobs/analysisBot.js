@@ -1,4 +1,5 @@
 import { exec, spawn } from 'child_process';
+import fs from 'fs';
 import util from 'util';
 import path from 'path';
 import { logger, dbLogger } from '../utils/logger.js';
@@ -114,54 +115,7 @@ export async function runAnalysisBot() {
     });
     logger.info(`[AnalysisBot] Python Qullamaggie script finished successfully.`);
 
-    // 3. RUN EARLY SURF SCRIPT
-    const earlySurfScript = path.resolve(process.cwd(), 'python/jobs/early_surf_job.py');
-    logger.info(`[AnalysisBot] Running Python Early Surf script: ${earlySurfScript}`);
-    
-    await new Promise((resolve, reject) => {
-      let pyProcess = spawn(pythonEnv, [earlySurfScript], {
-        env: { ...process.env, PYTHONUNBUFFERED: '1' }
-      });
-      
-      pyProcess.on('error', (err) => {
-        logger.warn(`Failed with venv, trying global python: ${err.message}`);
-        pyProcess = spawn('python3', [earlySurfScript], {
-          env: { ...process.env, PYTHONUNBUFFERED: '1' }
-        });
-        setupListeners(pyProcess, 'Python EarlySurf');
-      });
-      
-      if (pyProcess.pid) {
-        setupListeners(pyProcess, 'Python EarlySurf');
-      }
-      
-      function setupListeners(child, tag) {
-        child.stdout.on('data', (data) => {
-          const lines = data.toString().split('\n').filter(Boolean);
-          for (const line of lines) {
-             logger.info(`[${tag}] ${line}`);
-             if (line.includes('CANDIDATE') || line.includes('WATCH')) {
-               dbLogger('analysis-bot', 'info', line.trim());
-             }
-          }
-        });
-
-        child.stderr.on('data', (data) => {
-          const lines = data.toString().split('\n').filter(Boolean);
-          for (const line of lines) {
-             logger.info(`[${tag}] ${line}`);
-          }
-        });
-
-        child.on('close', (code) => {
-          if (code !== 0) reject(new Error(`${tag} script exited with code ${code}`));
-          else resolve();
-        });
-      }
-    });
-    logger.info(`[AnalysisBot] Python Early Surf script finished successfully.`);
-
-    // 4. RUN EPISODIC PIVOT (POST-EP) SCRIPT
+    // 3. RUN EPISODIC PIVOT (POST-EP) SCRIPT
     const epScript = path.resolve(process.cwd(), 'python/jobs/episodic_pivot_job.py');
     logger.info(`[AnalysisBot] Running Python Episodic Pivot script: ${epScript}`);
 
@@ -313,26 +267,6 @@ export async function syncAnalysisToFirebase() {
         to_char(COALESCE(as_of_date, created_at::date), 'YYYY-MM-DD') as sig_date
       FROM analysis_scores
       WHERE analysis_type = 'qullamaggie'
-        AND status IN ('candidate', 'watch')
-        AND score > 0
-        AND COALESCE(as_of_date, created_at::date) >= CURRENT_DATE - INTERVAL '90 days'
-      ORDER BY symbol, COALESCE(as_of_date, created_at::date) ASC, created_at DESC
-    `);
-
-    // Fetch qualifying early_surf signals in the last 90 days ordered ASC for wave clustering
-    const earlySurfWavesRes = await client.query(`
-      SELECT DISTINCT ON (symbol, COALESCE(as_of_date, created_at::date))
-        symbol,
-        analysis_type,
-        score,
-        status,
-        reason,
-        price,
-        created_at,
-        as_of_date,
-        to_char(COALESCE(as_of_date, created_at::date), 'YYYY-MM-DD') as sig_date
-      FROM analysis_scores
-      WHERE analysis_type = 'early_surf'
         AND status IN ('candidate', 'watch')
         AND score > 0
         AND COALESCE(as_of_date, created_at::date) >= CURRENT_DATE - INTERVAL '90 days'
@@ -532,7 +466,6 @@ export async function syncAnalysisToFirebase() {
     };
 
     const latestWaveBySym = clusterWaves(qullaWavesRes.rows);
-    const latestEarlySurfWaveBySym = clusterWaves(earlySurfWavesRes.rows);
     const latestEpWaveBySym = clusterWaves(epWavesRes.rows);
 
     const allSymbols = new Set([
@@ -540,13 +473,11 @@ export async function syncAnalysisToFirebase() {
       ...latestScoresMap.keys(),
       ...fundamentalsMap.keys(),
       ...latestWaveBySym.keys(),
-      ...latestEarlySurfWaveBySym.keys(),
       ...latestEpWaveBySym.keys(),
     ]);
 
     let syncedAnalysisCount = 0;
     let pausedAnalysisCount = 0;
-    let syncedEarlySurfCount = 0;
     let syncedEpCount = 0;
     const droppedAnalysesList = [];
     const activeAnalysesList = [];
@@ -569,11 +500,9 @@ export async function syncAnalysisToFirebase() {
 
       const latestScores = latestScoresMap.get(sym) || {};
       const latestQulla = latestScores['qullamaggie'];
-      const latestEarlySurf = latestScores['early_surf'];
       const latestEp = latestScores['episodic_pivot'];
       const latestFund = latestScores['fundamentals'];
       const waveInfo = latestWaveBySym.get(sym);
-      const earlySurfWaveInfo = latestEarlySurfWaveBySym.get(sym);
       const epWaveInfo = latestEpWaveBySym.get(sym);
       const perf = performanceMap.get(sym) || { d1: null, w1: null, m1: null, latest_price: null };
       const univSector = universeSectorMap.get(sym) || null;
@@ -591,13 +520,6 @@ export async function syncAnalysisToFirebase() {
             (techEma10 > 0 && techEma20 > 0 && techEma10 < techEma20 * 0.985))
       );
 
-      const isEarlySurfTrendBroken = Boolean(
-        latestClose &&
-          ((techSma50 > 0 && latestClose < techSma50 * 0.98) ||
-            (techEma20 > 0 && latestClose < techEma20 * 0.97) ||
-            (techEma10 > 0 && techEma20 > 0 && techEma10 < techEma20))
-      );
-
       // Qullamaggie Lifecycle
       const isTodayQualifyingQulla =
         latestQulla &&
@@ -613,65 +535,6 @@ export async function syncAnalysisToFirebase() {
         waveInfo &&
         (isTodayQualifyingQulla ||
           (!isQullaTrendBroken && missedBusinessDaysQulla >= 0 && missedBusinessDaysQulla <= PAUSE_GRACE_DAYS));
-
-      // Early Surf Lifecycle
-      const isTodayQualifyingEarlySurf =
-        latestEarlySurf &&
-        (latestEarlySurf.status === 'candidate' || latestEarlySurf.status === 'watch') &&
-        Number(latestEarlySurf.score) > 0 &&
-        latestEarlySurf.sig_date === latestGlobalRunDate;
-
-      const missedBusinessDaysEarlySurf = earlySurfWaveInfo
-        ? businessDaysBetween(earlySurfWaveInfo.wave_last_date, latestGlobalRunDate)
-        : 999;
-
-      const isEarlySurfActiveOrPausedRaw =
-        earlySurfWaveInfo &&
-        (isTodayQualifyingEarlySurf ||
-          (!isEarlySurfTrendBroken && missedBusinessDaysEarlySurf >= 0 && missedBusinessDaysEarlySurf <= PAUSE_GRACE_DAYS));
-
-      // Pre-compute Early Surf conviction and filter out low-performing Tier B/C setups
-      let earlySurfPrepared = null;
-      if (isEarlySurfActiveOrPausedRaw) {
-        const esLifecycleStatus = isTodayQualifyingEarlySurf || missedBusinessDaysEarlySurf === 0 ? 'active' : 'paused';
-        const baseESRow = isTodayQualifyingEarlySurf ? latestEarlySurf : earlySurfWaveInfo.last_qualifying_row;
-        const effectivePrice =
-          perf.latest_price ??
-          (latestEarlySurf?.price ? Number(latestEarlySurf.price) : Number(baseESRow.price) || 0);
-
-        let parsedReason = baseESRow.reason;
-        if (typeof parsedReason === 'string') {
-          try {
-            parsedReason = JSON.parse(parsedReason);
-          } catch {}
-        }
-
-        const esConviction = computeConviction({
-          analysisType: 'early_surf',
-          status: baseESRow.status,
-          score: baseESRow.score,
-          price: effectivePrice,
-          reason: parsedReason,
-          fundScore: latestFund?.score || 0,
-          fundReason: latestFund?.reason || {},
-          universeSector: univSector,
-          lifecycleStatus: esLifecycleStatus,
-          upgradedToCandidate: earlySurfWaveInfo.upgraded_to_candidate,
-          sectorLeadershipMap,
-        });
-
-        if (esConviction.tier === 'A+' || esConviction.tier === 'A') {
-          earlySurfPrepared = {
-            esLifecycleStatus,
-            baseESRow,
-            effectivePrice,
-            parsedReason,
-            esConviction,
-          };
-        }
-      }
-
-      const isEarlySurfActiveOrPaused = Boolean(earlySurfPrepared);
 
       // Episodic Pivot (Post-EP) Lifecycle
       const isTodayQualifyingEp =
@@ -729,7 +592,7 @@ export async function syncAnalysisToFirebase() {
 
       const isEpActiveOrPaused = Boolean(epPrepared);
 
-      if (isQullaActiveOrPaused || isEarlySurfActiveOrPaused || isEpActiveOrPaused) {
+      if (isQullaActiveOrPaused || isEpActiveOrPaused) {
         data.analysis = {
           sector: univSector,
           performance: {
@@ -819,65 +682,8 @@ export async function syncAnalysisToFirebase() {
           data.analysis.qullamaggie = FieldValue.delete();
         }
 
-        // Attach Early Surf if active or paused (A+ and A tiers only)
-        if (earlySurfPrepared) {
-          syncedEarlySurfCount++;
-          const { esLifecycleStatus, baseESRow, effectivePrice, parsedReason, esConviction } = earlySurfPrepared;
-          const esReclaimedToday =
-            esLifecycleStatus === 'active' &&
-            earlySurfWaveInfo.wave_last_date === latestGlobalRunDate &&
-            earlySurfWaveInfo.reclaimed_pause_days > 0;
-
-          if (esReclaimedToday) {
-            reclaimedAlerts.push({
-              symbol: sym,
-              type: 'Early Surf',
-              tier: esConviction.tier,
-              status: baseESRow.status,
-              pauseDays: earlySurfWaveInfo.reclaimed_pause_days,
-              price: effectivePrice,
-              stop: parsedReason?.trade_params?.suggested_stop || esConviction.suggested_stop || null,
-            });
-          }
-
-          data.analysis.early_surf = {
-            ...baseESRow,
-            reason: parsedReason,
-            price: effectivePrice,
-            sector: esConviction.sector,
-            conviction: esConviction,
-            conviction_score: esConviction.score,
-            conviction_tier: esConviction.tier,
-            lifecycle_status: esLifecycleStatus,
-            paused_days: esLifecycleStatus === 'paused' ? missedBusinessDaysEarlySurf : 0,
-            max_pause_days: PAUSE_GRACE_DAYS,
-            reclaimed_from_pause: esReclaimedToday,
-            reclaimed_pause_days: esReclaimedToday ? earlySurfWaveInfo.reclaimed_pause_days : 0,
-            wave_start_date: earlySurfWaveInfo.wave_start_date,
-            wave_last_date: earlySurfWaveInfo.wave_last_date,
-            wave_active_days: earlySurfWaveInfo.wave_active_days,
-            wave_max_score: earlySurfWaveInfo.wave_max_score,
-            wave_initial_status: earlySurfWaveInfo.wave_initial_status,
-            wave_peak_status: earlySurfWaveInfo.wave_peak_status,
-            upgraded_to_candidate: earlySurfWaveInfo.upgraded_to_candidate,
-            upgrade_date: earlySurfWaveInfo.upgrade_date,
-            wave_number: earlySurfWaveInfo.wave_number,
-            history: earlySurfWaveInfo.history,
-            history_dates: earlySurfWaveInfo.history.map((h) => h.date),
-            suggested_stop: parsedReason?.trade_params?.suggested_stop || esConviction.suggested_stop || null,
-            risk_pct: parsedReason?.trade_params?.risk_pct || esConviction.risk_pct || null,
-            performance: {
-              d1: perf.d1,
-              w1: perf.w1,
-              m1: perf.m1,
-            },
-          };
-
-          if (data.technicals) data.analysis.early_surf.technicals = data.technicals;
-          if (data.fundamentals) data.analysis.early_surf.fundamentals = data.fundamentals;
-        } else {
-          data.analysis.early_surf = FieldValue.delete();
-        }
+        // Remove legacy early_surf field if present
+        data.analysis.early_surf = FieldValue.delete();
 
         // Attach Episodic Pivot (Post-EP) if active or paused
         if (epPrepared) {
@@ -940,7 +746,6 @@ export async function syncAnalysisToFirebase() {
 
         data.analysis.history = {
           qullamaggie: waveInfo?.history || [],
-          early_surf: earlySurfWaveInfo?.history || [],
           episodic_pivot: epWaveInfo?.history || [],
           fundamentals: fundHistoryMap.get(sym) || [],
         };
@@ -948,7 +753,24 @@ export async function syncAnalysisToFirebase() {
         data.updated_at = new Date();
         data.analysis_timestamp = new Date();
         batch.set(docRef, data, { merge: true });
-        activeAnalysesList.push({ symbol: sym, ...data });
+
+        // Build clean plain copy for active_analyses cache (strip FieldValue.delete() sentinels!)
+        const cleanAnalysis = {};
+        for (const [k, v] of Object.entries(data.analysis || {})) {
+          if (v && typeof v === 'object' && v.constructor?.name === 'Object') {
+            cleanAnalysis[k] = v;
+          } else if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+            cleanAnalysis[k] = v;
+          }
+        }
+        activeAnalysesList.push({
+          symbol: sym,
+          ...(data.technicals ? { technicals: data.technicals } : {}),
+          ...(data.fundamentals ? { fundamentals: data.fundamentals } : {}),
+          analysis: cleanAnalysis,
+          updated_at: data.updated_at,
+          analysis_timestamp: data.analysis_timestamp,
+        });
       } else {
         // Check if this symbol dropped within the last 14 calendar days (grace expired OR trend broken)
         const isImmediateTrendDrop = Boolean(
@@ -1058,6 +880,19 @@ export async function syncAnalysisToFirebase() {
       logger.info(
         `[AnalysisBot] Wrote screener/active_analyses cache (${enrichedActive.length} active stocks in ${chunkCount} chunks)`
       );
+
+      // Also write 100% local JSON copy for the Autonomous Paper Bot (zero Firestore reads)
+      try {
+        const localDataDir = path.resolve(process.cwd(), 'data');
+        fs.mkdirSync(localDataDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(localDataDir, 'latest_active_analyses.json'),
+          JSON.stringify({ items: enrichedActive, latest_run_date: latestGlobalRunDate, updatedAt: new Date().toISOString() }, null, 2),
+          'utf8'
+        );
+      } catch (localErr) {
+        logger.warn(`[AnalysisBot] Could not write local active_analyses cache: ${localErr.message}`);
+      }
     } catch (cacheErr) {
       logger.warn(`[AnalysisBot] Failed to write active_analyses cache: ${cacheErr.message}`);
     }
@@ -1115,13 +950,12 @@ export async function syncAnalysisToFirebase() {
     }
 
     logger.info(
-      `[AnalysisBot] Processed ${allSymbols.size} symbols. Synced ${syncedAnalysisCount} Qullamaggie (${syncedAnalysisCount - pausedAnalysisCount} active, ${pausedAnalysisCount} paused), ${syncedEarlySurfCount} Early Surf, ${syncedEpCount} Episodic Pivots, and ${droppedAnalysesList.length} dropped analyses to Firebase.`
+      `[AnalysisBot] Processed ${allSymbols.size} symbols. Synced ${syncedAnalysisCount} Qullamaggie (${syncedAnalysisCount - pausedAnalysisCount} active, ${pausedAnalysisCount} paused), ${syncedEpCount} Episodic Pivots, and ${droppedAnalysesList.length} dropped analyses to Firebase.`
     );
     return {
       total: allSymbols.size,
       synced: syncedAnalysisCount,
       paused: pausedAnalysisCount,
-      early_surf: syncedEarlySurfCount,
       episodic_pivot: syncedEpCount,
       dropped: droppedAnalysesList.length,
     };

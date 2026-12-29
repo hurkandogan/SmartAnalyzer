@@ -28,7 +28,7 @@ const JOBS = [
   {
     id: 'analysis-bot',
     name: 'Analysis Bot',
-    desc: 'Run Qullamaggie & Early Surf',
+    desc: 'Run Qullamaggie & EP Analysis',
     icon: '🚀',
     color: 'from-fuchsia-500 to-rose-400'
   },

@@ -9,7 +9,29 @@ import { runAnalysisBot } from './analysisBot.js';
 import { runMarketStatusSync } from './marketStatusSync.js';
 import { runCryptoSync } from './cryptoSync.js';
 import { runPositionGuardian, runBreakoutWatcher, getNyTimeInfo } from './intradayGuardian.js';
+import { runPaperBotMonitor, runPaperBotEntryScan, isPaperBotEntryWindow } from './paperBot.js';
+import { pythonClient } from '../services/pythonClient.js';
+import { sendOwnerPrivateTelegram } from '../services/telegram.js';
 import { logger, dbLogger } from '../utils/logger.js';
+
+async function checkIbkrGatewayHealth(slotLabel) {
+  try {
+    const st = await pythonClient.getStatus();
+    if (!st?.ibkr_connected) {
+      const reason = st?.status === 'error'
+        ? 'Python servisine ulaşılamıyor (veya IBKR kapalı)'
+        : 'IBKR Gateway / TWS bağlantısı kopuk';
+      logger.warn(`[IBKR Watchdog] ${slotLabel}: ${reason}`);
+      await sendOwnerPrivateTelegram(
+        `⚠️ <b>[IBKR GATEWAY KAPALI]</b> (${slotLabel})\n` +
+        `${reason}.\n` +
+        `Portföy senkronizasyonu ve gece Data Miner için Gateway'i açmayı unutma!`
+      );
+    }
+  } catch (err) {
+    logger.error(`[IBKR Watchdog] Failed: ${err.message}`);
+  }
+}
 
 /**
  * Starts all cron schedules.
@@ -29,6 +51,38 @@ export function startScheduler() {
       logger.error(`[CRON] Intraday Position Guardian failed: ${error.message}`);
     } finally {
       guardianBusy = false;
+    }
+  });
+
+  // ── Autonomous Paper Bot Monitor: every 1 minute Mon-Fri during US hours (100% Local + Private DM) ──
+  let paperMonitorBusy = false;
+  cron.schedule('* * * * 1-5', async () => {
+    if (paperMonitorBusy) return;
+    const ny = getNyTimeInfo();
+    if (!ny.isMarketOpen) return;
+    paperMonitorBusy = true;
+    try {
+      await runPaperBotMonitor({ isEod: ny.totalMinutes >= 950 && ny.totalMinutes <= 960 });
+    } catch (error) {
+      logger.error(`[CRON] Paper Bot Monitor failed: ${error.message}`);
+    } finally {
+      paperMonitorBusy = false;
+    }
+  });
+
+  // ── Autonomous Paper Bot Entry Scanner: every 5 minutes Mon-Fri (10:30 - 15:45 NY / 16:30 - 21:45 CET) ──
+  let paperScanBusy = false;
+  cron.schedule('*/5 * * * 1-5', async () => {
+    if (paperScanBusy) return;
+    const ny = getNyTimeInfo();
+    if (!isPaperBotEntryWindow(ny)) return;
+    paperScanBusy = true;
+    try {
+      await runPaperBotEntryScan();
+    } catch (error) {
+      logger.error(`[CRON] Paper Bot Entry Scan failed: ${error.message}`);
+    } finally {
+      paperScanBusy = false;
     }
   });
 
@@ -144,7 +198,11 @@ export function startScheduler() {
     }
   });
 
-  logger.info('Scheduler started — 9 jobs registered (incl. Intraday Guardian & Breakout Watcher)');
+  // ── IBKR Gateway Health Watchdog: 15:35 (US open) & 22:30 (pre-overnight miner), Mon-Fri (Private DM only) ──
+  cron.schedule('35 15 * * 1-5', () => checkIbkrGatewayHealth('US Açılış 15:35'));
+  cron.schedule('30 22 * * 1-5', () => checkIbkrGatewayHealth('Kapanış / Gece Öncesi 22:30'));
+
+  logger.info('Scheduler started — 10 jobs registered (incl. Intraday Guardian, Paper Bot & IBKR Watchdog)');
 }
 
 export { runPortfolioSync, runCurrencyUpdate, runDataMiner, runMarketWeather, runMacroCalendarSync, runEarningsCalendarSync, runAnalysisBot, runPositionGuardian, runBreakoutWatcher };
