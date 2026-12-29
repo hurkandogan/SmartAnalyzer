@@ -592,27 +592,26 @@ export async function syncAnalysisToFirebase() {
 
       const isEpActiveOrPaused = Boolean(epPrepared);
 
-      if (isQullaActiveOrPaused || isEpActiveOrPaused) {
-        data.analysis = {
-          sector: univSector,
-          performance: {
-            d1: perf.d1,
-            w1: perf.w1,
-            m1: perf.m1,
-          },
-        };
+      // Pre-compute Qullamaggie conviction and enforce quality gates (A+/A tiers, >= $15, ADR 4.8-8.5%)
+      let qullaPrepared = null;
+      if (isQullaActiveOrPaused) {
+        const lifecycleStatus = isTodayQualifyingQulla || missedBusinessDaysQulla === 0 ? 'active' : 'paused';
+        const baseQullaRow = isTodayQualifyingQulla ? latestQulla : waveInfo.last_qualifying_row;
+        const effectivePrice =
+          perf.latest_price ??
+          (latestQulla?.price ? Number(latestQulla.price) : Number(baseQullaRow.price) || 0);
 
-        // Attach Qullamaggie if active or paused
-        if (isQullaActiveOrPaused) {
-          const lifecycleStatus = isTodayQualifyingQulla || missedBusinessDaysQulla === 0 ? 'active' : 'paused';
-          if (lifecycleStatus === 'paused') pausedAnalysisCount++;
-          syncedAnalysisCount++;
+        let parsedQReason = baseQullaRow.reason;
+        if (typeof parsedQReason === 'string') {
+          try {
+            parsedQReason = JSON.parse(parsedQReason);
+          } catch {}
+        }
+        const qAdr = Number(parsedQReason?.adr_pct || 0);
+        const passesFreshGates =
+          effectivePrice >= 15.0 && (qAdr === 0 || (qAdr >= 4.8 && qAdr <= 8.5));
 
-          const baseQullaRow = isTodayQualifyingQulla ? latestQulla : waveInfo.last_qualifying_row;
-          const effectivePrice =
-            perf.latest_price ??
-            (latestQulla?.price ? Number(latestQulla.price) : Number(baseQullaRow.price) || 0);
-
+        if (passesFreshGates) {
           const qConviction = computeConviction({
             analysisType: 'qullamaggie',
             status: baseQullaRow.status,
@@ -626,6 +625,35 @@ export async function syncAnalysisToFirebase() {
             upgradedToCandidate: waveInfo.upgraded_to_candidate,
             sectorLeadershipMap,
           });
+
+          if (qConviction.tier === 'A+' || qConviction.tier === 'A') {
+            qullaPrepared = {
+              lifecycleStatus,
+              baseQullaRow,
+              effectivePrice,
+              qConviction,
+            };
+          }
+        }
+      }
+
+      const isQullaQualified = Boolean(qullaPrepared);
+
+      if (isQullaQualified || isEpActiveOrPaused) {
+        data.analysis = {
+          sector: univSector,
+          performance: {
+            d1: perf.d1,
+            w1: perf.w1,
+            m1: perf.m1,
+          },
+        };
+
+        // Attach Qullamaggie if active or paused (A+ and A tiers only)
+        if (qullaPrepared) {
+          const { lifecycleStatus, baseQullaRow, effectivePrice, qConviction } = qullaPrepared;
+          if (lifecycleStatus === 'paused') pausedAnalysisCount++;
+          syncedAnalysisCount++;
 
           const qReclaimedToday =
             lifecycleStatus === 'active' &&

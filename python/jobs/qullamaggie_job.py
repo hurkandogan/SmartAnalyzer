@@ -121,12 +121,12 @@ def calculate_qullamaggie(symbol: str, df: pd.DataFrame, spy_df: pd.DataFrame, e
     if valid_base_depth:
         tightness_score += 5
 
-    # Pivot / Direnç Yakınlığı (near_pivot):
+    # Pivot / Direnç Yakınlığı (pivot_high referans için tutulur; bonus artık EMA10'a yakınlığa verilir)
     pivot_slice = df['High'].iloc[-10:-1] if len(df) >= 11 else df['High'].iloc[:-1]
     pivot_high = float(pivot_slice.max()) if len(pivot_slice) > 0 and pd.notna(pivot_slice.max()) else current_price
 
-    near_pivot = bool((pivot_high - current_price) / pivot_high <= 0.05) if pivot_high > 0 else False
-    if near_pivot:
+    near_ema10 = bool(-0.01 <= ext_pct <= 0.025)
+    if near_ema10:
         tightness_score += 5
     tightness_score = min(25, tightness_score)
 
@@ -152,7 +152,20 @@ def calculate_qullamaggie(symbol: str, df: pd.DataFrame, spy_df: pd.DataFrame, e
         vol_score = 0
     vol_score = min(15, vol_score)
 
-    total_score = trend_score + rs_score + tightness_score + vol_score
+    # E. Progressive Extension Penalty (EMA10'dan uzadıkça kademeli puan cezası)
+    ext_penalty = 0
+    if ext_pct > 0.08:
+        ext_penalty = -40
+    elif ext_pct > 0.07:
+        ext_penalty = -30
+    elif ext_pct > 0.06:
+        ext_penalty = -20
+    elif ext_pct > 0.05:
+        ext_penalty = -12
+    elif ext_pct > 0.04:
+        ext_penalty = -5
+
+    total_score = max(0, min(100, trend_score + rs_score + tightness_score + vol_score + ext_penalty))
 
     # Days to earnings
     days_to_earnings = 999
@@ -165,11 +178,11 @@ def calculate_qullamaggie(symbol: str, df: pd.DataFrame, spy_df: pd.DataFrame, e
     is_no_setup = False
     avg_dollar_vol = avg_vol_20d * current_price
 
-    if avg_dollar_vol < 10_000_000:
+    if avg_dollar_vol < 25_000_000:
         is_no_setup = True
-    if current_price < 5.0:
+    if current_price < 15.0:
         is_no_setup = True
-    if adr_pct < 4.0:
+    if adr_pct < 4.8 or adr_pct > 8.5:
         is_no_setup = True
     if days_to_earnings < 7:
         is_no_setup = True
@@ -182,8 +195,6 @@ def calculate_qullamaggie(symbol: str, df: pd.DataFrame, spy_df: pd.DataFrame, e
     if pole_return < 0.25:
         is_no_setup = True
     if drawdown_from_high > 0.22:
-        is_no_setup = True
-    if ext_pct > 0.08:
         is_no_setup = True
 
     # Buyout / M&A Pinning Filter (Ölü Bar Kontrolü)
@@ -206,7 +217,7 @@ def calculate_qullamaggie(symbol: str, df: pd.DataFrame, spy_df: pd.DataFrame, e
     status = "no_setup"
     if not is_no_setup:
         is_candidate = bool(
-            total_score >= 70
+            total_score >= 75
             and is_tight
             and is_dry
             and not is_momentum
@@ -216,7 +227,7 @@ def calculate_qullamaggie(symbol: str, df: pd.DataFrame, spy_df: pd.DataFrame, e
             and (
                 is_momentum
                 or (
-                    total_score >= 65
+                    total_score >= 70
                     and pole_return >= 0.35
                     and (is_tight or is_dry)
                 )
@@ -235,6 +246,7 @@ def calculate_qullamaggie(symbol: str, df: pd.DataFrame, spy_df: pd.DataFrame, e
     # ── 5. Reason Dict ──────────────────────────────────────────
     reason = {
         "raw_score": int(total_score),
+        "ext_penalty": int(ext_penalty),
         "pinned_stock": bool(is_pinned),
         "trend_score": int(trend_score),
         "rs_score": int(rs_score),
