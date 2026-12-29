@@ -70,13 +70,13 @@ const DEFAULT_CONFIG = {
   initialCapital: 1000,
   slippagePct: 0.15,
   commissionPct: 0.05,
-  maxPerSector: 2,
+  maxPerSector: 3,
   dailyKillSwitchPct: -3.0,
   allowedTiers: ['A+', 'A'],
   regimes: {
-    green: { maxPositions: 5, riskPct: 1.5, maxPosPct: 25 },
-    yellow: { maxPositions: 3, riskPct: 1.0, maxPosPct: 20 },
-    red: { maxPositions: 2, riskPct: 0.75, maxPosPct: 15 },
+    green: { maxPositions: 10, riskPct: 1.0, maxPosPct: 12 },
+    yellow: { maxPositions: 5, riskPct: 0.75, maxPosPct: 18 },
+    red: { maxPositions: 3, riskPct: 0.5, maxPosPct: 15 },
   },
 };
 
@@ -670,6 +670,55 @@ export async function runPaperBotMonitor({ force = false, isEod = false } = {}) 
       continue;
     }
 
+    // 4. EOD Time Stop — Dead Money Guard (v2.0: held >= 5 business days, no partial yet, gain < +2.5%)
+    if (isEodWindow && holdDays >= 5 && !pos.partialTaken && gainPct < 2.5) {
+      const exec = executeSimulatedSell(state, pos, pos.shares, livePrice, 'TIME_STOP_STAGNANT', ny.dateStr);
+      actionsTaken++;
+      const totalTradePnl = Number((pos.realizedPnl || 0).toFixed(2));
+      const totalInitCost = pos.initialShares * pos.entryPrice;
+      const totalPnlPct = totalInitCost > 0 ? Number(((totalTradePnl / totalInitCost) * 100).toFixed(2)) : exec.tradePnlPct;
+      await Promise.all([
+        upsertPaperTrade(
+          buildDbTradePayload(pos, {
+            status: 'CLOSED',
+            exit_ts: new Date().toISOString(),
+            exit_date: ny.dateStr,
+            exit_price: exec.fillPrice,
+            exit_reason: 'TIME_STOP_STAGNANT',
+            realized_pnl_usd: totalTradePnl,
+            pnl_pct: totalPnlPct,
+            r_multiple: exec.rMultiple,
+            hold_days: exec.holdDays,
+          })
+        ),
+        insertPaperEvent({
+          ny_date: ny.dateStr,
+          action: 'TIME_STOP',
+          symbol: pos.symbol,
+          tier: pos.tier,
+          sector: pos.sector,
+          price: exec.fillPrice,
+          regime: pos.regimeAtEntry,
+          reason: `5+ iş günü (${holdDays}g) yürümedi (${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(1)}% < +2.5%) → Ölü para çıkışı`,
+        }),
+      ]);
+      pushDecision(state, {
+        action: 'TIME_STOP',
+        symbol: pos.symbol,
+        price: exec.fillPrice,
+        detail: `⏳ Zaman Stopu (${holdDays}g, ${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(1)}% < +2.5%) → Ölü para çıkışı $${exec.fillPrice.toFixed(2)} | P/L: ${exec.tradePnlUsd >= 0 ? '+' : ''}$${exec.tradePnlUsd.toFixed(2)}`,
+      });
+      const stats = computeStats(state);
+      await sendOwnerPrivateTelegram(
+        `⏳ <b>[🤖 PAPER BOT — ZAMAN STOPU (ÖLÜ PARA)]</b>\n` +
+          `Hisse: <b>${pos.symbol}</b> (${holdDays} iş günü tutuldu, yürümedi)\n` +
+          `Çıkış: $${exec.fillPrice.toFixed(2)} (Getiri: <b>${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(1)}%</b> &lt; +%2.5)\n` +
+          `Toplam P/L: <b>${exec.tradePnlUsd >= 0 ? '+' : ''}$${exec.tradePnlUsd.toFixed(2)}</b> | Nakit yeni lidere açıldı!\n` +
+          `Kasa: <b>$${stats.equity.toFixed(2)}</b> (${stats.totalReturnPct >= 0 ? '+' : ''}${stats.totalReturnPct.toFixed(2)}%)`
+      );
+      continue;
+    }
+
     // Periodically persist MFE/MAE updates for still-open trades
     await upsertPaperTrade(buildDbTradePayload(pos, { hold_days: holdDays }));
   }
@@ -834,6 +883,12 @@ export async function runPaperBotEntryScan({ force = false } = {}) {
       }
     };
 
+    // Gate 0 (v2.0 Penny Guard): Minimum $15 stock price
+    if (price < 15.0) {
+      await recordSkip(`Fiyat < $15 ($${price.toFixed(2)})`);
+      continue;
+    }
+
     // Gate 1: SYRE Guard — LIVE intraday price must be above EMA10, EMA20, and SMA50!
     if (cand.ema10 > 0 && price < cand.ema10) {
       await recordSkip(`Canlı fiyat < EMA10 ($${price.toFixed(2)} < $${cand.ema10.toFixed(2)})`);
@@ -848,24 +903,23 @@ export async function runPaperBotEntryScan({ force = false } = {}) {
       continue;
     }
 
-    // Gate 2: Not Overextended (> +8% above EMA10)
-    if (distEma10Pct > 8.0) {
-      await recordSkip(`EMA10'dan fazla uzamış (+${distEma10Pct.toFixed(1)}%)`);
+    // Gate 2 (v2.0 EMA10 Pullback Zone): Must be tight to EMA10 (<= +3.0% — no chasing extended tops!)
+    if (distEma10Pct > 3.0) {
+      await recordSkip(`EMA10'dan fazla uzamış (+${distEma10Pct.toFixed(1)}%, max +%3.0)`);
       continue;
     }
 
-    // Gate 3: Breakout / Intraday Strength (Green day, near/above pivot or >= +1.5%, holding upper 40% of day range)
-    const abovePivot = cand.pivotHigh > 0 ? price >= cand.pivotHigh * 0.995 : q.changePct >= 1.5;
-    if (q.changePct <= 0 || !abovePivot || rangePos < 0.6) {
+    // Gate 3 (v2.0 Intraday Support Bounce): Holding upper 50% of day's range (bounced off low, not a falling knife)
+    if (rangePos < 0.5) {
       await recordSkip(
-        `Kırılım/güç yok (${q.changePct >= 0 ? '+' : ''}${q.changePct.toFixed(1)}%, range %${Math.round(rangePos * 100)})`
+        `Gün içi zayıf / düşen bıçak (${q.changePct >= 0 ? '+' : ''}${q.changePct.toFixed(1)}%, range %${Math.round(rangePos * 100)})`
       );
       continue;
     }
 
-    // Gate 4: Projected Intraday Volume >= 1.25x Average Volume
-    if (cand.avgVolume > 0 && projRvol < 1.25) {
-      await recordSkip(`Hacim zayıf (Proj. RVOL ${projRvol.toFixed(2)}x)`);
+    // Gate 4 (v2.0 Pullback Volume Floor): Projected Intraday Volume >= 0.70x (calm pullback OK, dead tape blocked)
+    if (cand.avgVolume > 0 && projRvol < 0.7) {
+      await recordSkip(`Hacim ölü (Proj. RVOL ${projRvol.toFixed(2)}x)`);
       continue;
     }
 
@@ -918,7 +972,7 @@ export async function runPaperBotEntryScan({ force = false } = {}) {
       pendingBreakoutConfirm.delete(cand.symbol);
     }
 
-    // Compute realistic fill price & stop-loss (clamped between 3% and 9%)
+    // Compute realistic fill price & stop-loss (v2.0: tighter clamp between 3% and 7%)
     const slip = Number(state.config.slippagePct || 0.15) / 100;
     const comm = Number(state.config.commissionPct || 0.05) / 100;
     const fillPrice = Number((price * (1 + slip)).toFixed(4));
@@ -927,7 +981,7 @@ export async function runPaperBotEntryScan({ force = false } = {}) {
       cand.suggestedStop > 0 && cand.suggestedStop < fillPrice
         ? Math.min(q.dayLow * 0.997, cand.suggestedStop)
         : q.dayLow * 0.997;
-    const minStop = fillPrice * 0.91; // max 9% stop
+    const minStop = fillPrice * 0.93; // max 7% stop
     const maxStop = fillPrice * 0.97; // min 3% stop
     const stopPrice = Number(Math.max(minStop, Math.min(maxStop, rawStop)).toFixed(2));
     const stopDistPct = ((fillPrice - stopPrice) / fillPrice) * 100;

@@ -896,23 +896,23 @@ export default function PaperBotPage() {
             {/* 1. 5 Entry Gates */}
             <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-4 space-y-2.5">
               <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
-                1. Alım Filtreleri (7 Canlı Giriş Kapısı — v1.2)
+                1. Alım Filtreleri (EMA10 Pullback Motoru — v2.0)
               </div>
               <p className="text-[11px] text-white/55">
-                Bot sadece aktif <strong>Qullamaggie A+ ve A</strong> adaylarını (paused olmayanlar) ilk 1 saatlik açılış tuzağı geçtikten sonra <strong>16:30–21:45 CET</strong> arası her <strong>5 dk</strong> tarar. Alım için 7 şartın HEPSİ sağlanmalı:
+                Bot sadece aktif <strong>Qullamaggie A+ ve A</strong> ($15+) liderlerini <strong>16:30–21:45 CET</strong> arası her <strong>5 dk</strong> tarar. Tavandan kovalamak yerine <strong>EMA10 geri çekilmesinden</strong> alır:
               </p>
               <ul className="space-y-2 text-[11px] text-white/80">
                 <li className="p-2 rounded-lg bg-black/30 border border-white/5">
-                  <strong className="text-emerald-300">1) SYRE Koruması (Canlı Trend):</strong> Canlı fiyat anlık olarak <code>EMA10</code>, <code>EMA20</code> ve <code>SMA50</code> üstünde olmalı.
+                  <strong className="text-emerald-300">1) SYRE &amp; Fiyat Koruması:</strong> Fiyat <code>≥ $15</code> ve canlı olarak <code>EMA10</code>, <code>EMA20</code>, <code>SMA50</code> üstünde olmalı.
+                </li>
+                <li className="p-2 rounded-lg bg-black/30 border border-emerald-500/25">
+                  <strong className="text-emerald-300">2) EMA10 Geri Çekilme Bölgesi (v2.0):</strong> Canlı fiyat <code>EMA10</code>&apos;dan en fazla <code>+%3.0</code> uzakta olmalı (tavanda kırılım kovalamaz!).
+                </li>
+                <li className="p-2 rounded-lg bg-black/30 border border-emerald-500/25">
+                  <strong className="text-emerald-300">3) Destekten Tepki (v2.0):</strong> Düşen bıçak olmaması için gün içi aralığın üst yarısında tutunmalı (<code>Range ≥ %50</code>).
                 </li>
                 <li className="p-2 rounded-lg bg-black/30 border border-white/5">
-                  <strong className="text-emerald-300">2) Uzanma Limiti:</strong> Canlı fiyat <code>EMA10</code>&apos;dan en fazla <code>+%8</code> uzakta olmalı (kaçmış trene atlamaz).
-                </li>
-                <li className="p-2 rounded-lg bg-black/30 border border-white/5">
-                  <strong className="text-emerald-300">3) Kırılım &amp; Güç:</strong> Günlük pozitif (<code>&gt;0%</code>), Pivot üstü (veya <code>≥ +%1.5</code>) ve gün içi aralığın üst <code>%40</code>&apos;ında tutunuyor olmalı (<code>Range ≥ %60</code>).
-                </li>
-                <li className="p-2 rounded-lg bg-black/30 border border-white/5">
-                  <strong className="text-emerald-300">4) Hacim Teyidi:</strong> Gün içi projekte hacim (<code>Projected RVOL</code>) <code>≥ 1.25x</code> olmalı.
+                  <strong className="text-emerald-300">4) Hacim Tabanı:</strong> Sakin geri çekilmelere izin verilir, sadece ölü tahtalar elenir (<code>Projected RVOL ≥ 0.70x</code>).
                 </li>
                 <li className="p-2 rounded-lg bg-black/30 border border-white/5">
                   <strong className="text-emerald-300">5) Earnings &amp; Sektör Limiti:</strong> Earnings&apos;e en az <code>5 gün</code> olmalı; aynı sektörden en fazla <code>{state.config.maxPerSector}</code> açık pozisyon.
@@ -936,13 +936,16 @@ export default function PaperBotPage() {
               </p>
               <ul className="space-y-2 text-[11px] text-white/80">
                 <li className="p-2 rounded-lg bg-black/30 border border-white/5">
-                  <strong className="text-rose-300">🛑 İlk Stop (Anlık):</strong> Girişte <code>min(Günün Dibi LoD, Sistem Stopu)</code> seçilir, <code>-%3</code> ile <code>-%9</code> arasına sabitlenir. Altına inerse anında kapatır.
+                  <strong className="text-rose-300">🛑 İlk Stop (Anlık):</strong> Girişte <code>min(Günün Dibi LoD, Sistem Stopu)</code> seçilir, <code>-%3</code> ile <code>-%7</code> arasına sabitlenir. Altına inerse anında kapatır.
                 </li>
                 <li className="p-2 rounded-lg bg-black/30 border border-white/5">
                   <strong className="text-amber-300">💰 1/3 Kâr Al + Free Roll:</strong> Pozisyon <code>3+ iş günü</code> tutulup <code>+%5</code> üstündeyse (veya herhangi bir gün <code>+%15</code> / <code>EMA10 +%25</code> görürse) hissenin <strong>1/3&apos;ünü satar</strong> ve stopu giriş fiyatına (<strong>Breakeven</strong>) çeker.
                 </li>
                 <li className="p-2 rounded-lg bg-black/30 border border-white/5">
                   <strong className="text-sky-300">📉 EMA10 Gün Sonu Sörfü (21:50 CET):</strong> 2+ iş günü tutulan hissede kapanışa 10 dk kala fiyat <code>EMA10</code> altındaysa kalan tüm pozisyonu kapatır.
+                </li>
+                <li className="p-2 rounded-lg bg-black/30 border border-amber-500/30">
+                  <strong className="text-amber-300">⏳ Zaman Stopu / Ölü Para (v2.0):</strong> Hisse <code>5 iş günü</code> geçmesine rağmen hâlâ kâr almadıysa ve getirisi <code>+%2.5</code> altındaysa gün sonunda otomatik kapatır; yürüyen hissede süre sınırı yoktur!
                 </li>
                 <li className="p-2 rounded-lg bg-black/30 border border-white/5">
                   <strong className="text-white/80">⚡ Günlük Kill-Switch:</strong> Günlük toplam kasa zararı <code>{state.config.dailyKillSwitchPct}%</code> sınırını aşarsa o gün yeni alımları kilitler.
