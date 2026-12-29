@@ -1683,17 +1683,6 @@ export default function AnalysisPerformancePage() {
             <span>Qullamaggie</span>
           </button>
           <button
-            onClick={() => handleSelectStrategyTab('early_surf')}
-            className={`px-5 py-2 rounded-lg text-sm font-bold transition-all cursor-pointer flex items-center gap-2 ${
-              activeStrategyTab === 'early_surf'
-                ? 'bg-cyan-600 text-white shadow-lg shadow-cyan-600/25'
-                : 'text-white/60 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            <Activity size={15} />
-            <span>Early Surf</span>
-          </button>
-          <button
             onClick={() => handleSelectStrategyTab('my_portfolio')}
             className={`px-5 py-2 rounded-lg text-sm font-bold transition-all cursor-pointer flex items-center gap-2 ${
               activeStrategyTab === 'my_portfolio'

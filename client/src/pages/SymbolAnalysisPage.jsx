@@ -117,12 +117,6 @@ export default function SymbolAnalysisPage() {
           Qullamaggie
         </button>
         <button 
-          className={`px-6 py-2 rounded-lg text-sm font-bold transition-all cursor-pointer ${activeTab === 'early_surf' ? 'bg-cyan-600 text-white shadow-lg' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
-          onClick={() => setActiveTab('early_surf')}
-        >
-          Early Surf
-        </button>
-        <button 
           className={`px-6 py-2 rounded-lg text-sm font-bold transition-all cursor-pointer ${activeTab === 'fundamentals' ? 'bg-indigo-600 text-white shadow-lg' : 'text-white/60 hover:text-white hover:bg-white/5'}`}
           onClick={() => setActiveTab('fundamentals')}
         >

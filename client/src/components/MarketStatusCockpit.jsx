@@ -844,29 +844,6 @@ export default function MarketStatusCockpit({ onNavigateStrategy, compact = fals
                 </button>
               )}
             </div>
-
-            <div className="bg-black/40 border border-cyan-500/25 rounded-xl p-3 flex flex-col justify-between">
-              <div className="text-xs font-bold text-cyan-300">🌊 Early Surf (Ph 1 &amp; 2)</div>
-              <div className="text-2xl font-mono font-extrabold text-white mt-1">
-                {setups.early_surf?.active_total ?? 0}{' '}
-                <span className="text-xs font-normal text-white/50">active</span>
-              </div>
-              <div className="text-[11px] text-white/60 font-mono mt-1">
-                Ph1 Pre-Cross: <b className="text-cyan-300">{setups.early_surf?.phase_1_pre_cross ?? 0}</b> • Ph2 Bridge:{' '}
-                <b className="text-emerald-300">{setups.early_surf?.phase_2_bridge_cross ?? 0}</b>
-              </div>
-              <div className="text-[11px] text-emerald-300 font-mono mt-0.5">
-                Sweet Spot (70–88): <b>{setups.early_surf?.sweet_spot_70_88 ?? 0}</b>
-              </div>
-              {onNavigateStrategy && (
-                <button
-                  onClick={() => onNavigateStrategy('early_surf')}
-                  className="mt-2 w-full py-1.5 rounded-lg bg-cyan-600/30 hover:bg-cyan-600/50 border border-cyan-500/40 text-xs font-bold text-cyan-200 cursor-pointer transition-all"
-                >
-                  Inspect Early Surf &rarr;
-                </button>
-              )}
-            </div>
           </div>
         </div>
       </div>
