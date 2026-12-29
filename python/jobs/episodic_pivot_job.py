@@ -67,7 +67,7 @@ def calculate_episodic_pivot(symbol: str, df: pd.DataFrame, fund_data: dict):
 
     n = len(df)
     current_price = float(close.iloc[-1])
-    if current_price < 5.0:
+    if current_price < 15.0:
         return None
 
     # Precompute ADR(20) and ATR(14)
@@ -114,6 +114,9 @@ def calculate_episodic_pivot(symbol: str, df: pd.DataFrame, fund_data: dict):
         if not (gap_pct >= 8.0 or (day_move_pct >= 10.0 and gap_pct >= 4.0)):
             continue
         if day_move_pct < 7.0:
+            continue
+        # 1b. Anti-Exhaustion Gap Cap: skip parabolic >30% gap / >35% 1-day spikes (meme/biotech dumps)
+        if gap_pct > 30.0 or day_move_pct > 35.0:
             continue
 
         # 2. Institutional Volume Shock: >= 2.5x 20-day pre-EP average volume & >= $15M dollar vol
