@@ -189,7 +189,7 @@ export default function AnalysisView({
     | 'perf_1d_desc'
     | 'perf_1w_desc'
     | 'symbol_asc'
-  >('newest_wave');
+  >('conviction_desc');
   const [onlyMyOpenTrades, setOnlyMyOpenTrades] = useState(false);
 
   // User Risk & Positions State
@@ -648,7 +648,7 @@ export default function AnalysisView({
     setEarlySurfFilter('all');
     setFundFilter('all');
     setOnlyMyOpenTrades(false);
-    setSortBy('newest_wave');
+    setSortBy('conviction_desc');
   };
 
   // Counts
@@ -1579,6 +1579,50 @@ export default function AnalysisView({
                     asset.analysis?.sector ||
                     (fReasons.sector && fReasons.sector !== 'N/A' ? fReasons.sector : 'N/A');
 
+              const sectorLiveEtf = (() => {
+                const etfs: any[] = Array.isArray(initialMarketStatus?.sector_etfs) ? initialMarketStatus.sector_etfs : [];
+                if (!etfs.length || !effectiveSector || effectiveSector === 'N/A' || effectiveSector === 'Unknown') return null;
+                const s = String(effectiveSector).toLowerCase();
+                const rules: { etf: string; kw: string[] }[] = [
+                  { etf: 'XBI', kw: ['biotech'] },
+                  { etf: 'SMH', kw: ['semiconductor'] },
+                  { etf: 'XLK', kw: ['software', 'computer', 'electronic', 'electrical compo', 'technology', 'office/business'] },
+                  { etf: 'XLC', kw: ['internet', 'media', 'telecom', 'advertis', 'entertainment', 'comm. serv', 'communication'] },
+                  { etf: 'XLV', kw: ['pharma', 'healthcare', 'medical'] },
+                  { etf: 'XLE', kw: ['oil&gas', 'oil & gas', 'energy', 'pipeline', 'coal'] },
+                  { etf: 'XLRE', kw: ['reit', 'real estate'] },
+                  { etf: 'XLU', kw: ['electric', 'utilities', 'water', 'gas'] },
+                  { etf: 'XLF', kw: ['bank', 'finan', 'insurance', 'investment comp', 'private equity', 'savings'] },
+                  { etf: 'XLB', kw: ['chemical', 'mining', 'iron/steel', 'steel', 'forest product', 'packaging', 'material'] },
+                  { etf: 'XLI', kw: ['aerospace', 'defense', 'engineering', 'machinery', 'building', 'commercial serv', 'environmental', 'metal fabric', 'manufactur', 'transport', 'airline', 'trucking', 'industrial', 'distribution/wholesale'] },
+                  { etf: 'XLP', kw: ['food', 'beverage', 'household', 'cosmetic', 'agricult', 'staple', 'defensive'] },
+                  { etf: 'XLY', kw: ['retail', 'auto ', 'home furnish', 'home build', 'leisure', 'lodging', 'apparel', 'textile', 'discret', 'cyclical'] },
+                ];
+                const match = rules.find((r) => r.kw.some((k) => s.includes(k)));
+                if (!match) return null;
+                return etfs.find((e: any) => String(e?.symbol || '').toUpperCase() === match.etf) || null;
+              })();
+
+              const sectorEtfBadgeClass = (() => {
+                if (!sectorLiveEtf) return 'bg-base-200/80 border-base-300';
+                const lt = String(sectorLiveEtf.light || '').toLowerCase();
+                const st = String(sectorLiveEtf.trend_state || '').toUpperCase();
+                if (lt === 'red' || st === 'WEAK' || st === 'LAGGING') {
+                  return 'bg-rose-500/15 border-rose-500/40 text-rose-400';
+                }
+                if (lt === 'green' || st === 'LEADING') {
+                  return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400';
+                }
+                if (lt === 'cyan' || st === 'RECOVERING' || st === 'IMPROVING') {
+                  return 'bg-cyan-500/15 border-cyan-500/40 text-cyan-400';
+                }
+                return 'bg-amber-500/15 border-amber-500/40 text-amber-400';
+              })();
+
+              const sectorEtfSuffix = sectorLiveEtf
+                ? ` • ${sectorLiveEtf.symbol} ${String(sectorLiveEtf.trend_state || sectorLiveEtf.light || '').toUpperCase()}`
+                : '';
+
               const upDownRatio = Number(fReasons.up_down_vol_ratio) || 1.0;
               const isAccelerating = fReasons.is_accelerating;
               const symbolOpenPositions = openPositionsBySymbol.get(asset.symbol) || [];
@@ -1770,9 +1814,11 @@ export default function AnalysisView({
                       {conv.tags.slice(0, 5).map((tag: string, tIdx: number) => (
                         <span
                           key={tIdx}
-                          className="px-1.5 py-0.5 rounded bg-base-200/80 border border-base-300 font-semibold"
+                          className={`px-1.5 py-0.5 rounded border font-semibold ${
+                            tIdx === 0 && sectorLiveEtf ? sectorEtfBadgeClass : 'bg-base-200/80 border-base-300'
+                          }`}
                         >
-                          {tag}
+                          {tIdx === 0 && sectorEtfSuffix ? `${tag}${sectorEtfSuffix}` : tag}
                         </span>
                       ))}
                     </div>
@@ -1789,23 +1835,23 @@ export default function AnalysisView({
                           {convStyle.icon} 5-Pillar Conviction ({conv.score}/100):
                         </span>
                         <span>
-                          Sector: <b>{conv.breakdown.sector_pts}</b>/20
+                          Sector: <b>{conv.breakdown.sector_pts}</b>/{conv.breakdown.sector_max || 15}
                         </span>
                         <span className="opacity-35">•</span>
                         <span>
-                          ADR: <b>{conv.breakdown.adr_pts}</b>/20
+                          ADR: <b>{conv.breakdown.adr_pts}</b>/{conv.breakdown.adr_max || 15}
                         </span>
                         <span className="opacity-35">•</span>
                         <span>
-                          VCP/Vol: <b>{conv.breakdown.tightness_vol_pts}</b>/25
+                          VCP/Vol: <b>{conv.breakdown.tightness_vol_pts}</b>/{conv.breakdown.tightness_vol_max || 25}
                         </span>
                         <span className="opacity-35">•</span>
                         <span>
-                          Stop R:R: <b>{conv.breakdown.risk_reward_pts}</b>/20
+                          Stop R:R: <b>{conv.breakdown.risk_reward_pts}</b>/{conv.breakdown.risk_reward_max || 20}
                         </span>
                         <span className="opacity-35">•</span>
                         <span>
-                          RS/Cat: <b>{conv.breakdown.catalyst_rs_pts}</b>/15
+                          RS/Cat: <b>{conv.breakdown.catalyst_rs_pts}</b>/{conv.breakdown.catalyst_rs_max || 25}
                         </span>
                       </div>
 
@@ -1814,9 +1860,11 @@ export default function AnalysisView({
                           {conv.tags.map((tag: string, tIdx: number) => (
                             <span
                               key={tIdx}
-                              className="px-1.5 py-0.5 rounded bg-base-100 border border-base-300 text-[10px] font-semibold"
+                              className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                                tIdx === 0 && sectorLiveEtf ? sectorEtfBadgeClass : 'bg-base-100 border-base-300'
+                              }`}
                             >
-                              {tag}
+                              {tIdx === 0 && sectorEtfSuffix ? `${tag}${sectorEtfSuffix}` : tag}
                             </span>
                           ))}
                         </div>

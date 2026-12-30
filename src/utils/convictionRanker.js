@@ -89,16 +89,16 @@ export function computeConviction({
   const sMap = sectorLeadershipMap || buildSectorLeadershipMap();
   const sectorInfo = sMap.get(sectorKey) || null;
 
-  let sectorPts = 12;
+  let sectorPts = 10;
   if (sectorInfo) {
     const topQuarter = Math.max(5, Math.ceil(sectorInfo.total_sectors * 0.25));
     const topHalf = Math.max(12, Math.ceil(sectorInfo.total_sectors * 0.5));
     if (sectorInfo.rank <= topQuarter || sectorInfo.bull_pct >= 58 || sectorInfo.light === 'green') {
-      sectorPts = sectorInfo.rank <= 5 || sectorInfo.bull_pct >= 62 ? 20 : 18;
+      sectorPts = sectorInfo.rank <= 5 || sectorInfo.bull_pct >= 62 ? 15 : 13;
     } else if (sectorInfo.rank <= topHalf || sectorInfo.bull_pct >= 35 || sectorInfo.light === 'yellow') {
-      sectorPts = 14;
+      sectorPts = 11;
     } else if (sectorInfo.bull_pct >= 20) {
-      sectorPts = 9;
+      sectorPts = 8;
     } else {
       sectorPts = 5;
     }
@@ -276,26 +276,26 @@ export function computeConviction({
     else if (effFundScore >= 30 || hasNetCash) catRaw += 2;
     catalystRsPts = clamp(catRaw, 0, 15);
   } else {
-    // QULLAMAGGIE BREAKOUT / FLAG CONVICTION
+    // QULLAMAGGIE BREAKOUT / FLAG CONVICTION (v2: RS-Weighted Monster DNA)
     adrPct = Number(r.adr_pct || 0);
-    if (adrPct >= 4.8 && adrPct <= 9.5) {
-      adrPts = 20;
+    if (adrPct >= 4.8 && adrPct <= 8.5) {
+      adrPts = 15;
       tags.push(`⚡ ${adrPct.toFixed(1)}% ADR`);
-    } else if ((adrPct >= 4.2 && adrPct < 4.8) || (adrPct > 9.5 && adrPct <= 12.5)) {
-      adrPts = 17;
+    } else if ((adrPct >= 4.2 && adrPct < 4.8) || (adrPct > 8.5 && adrPct <= 11.0)) {
+      adrPts = 12;
       tags.push(`⚡ ${adrPct.toFixed(1)}% ADR`);
     } else if (adrPct >= 3.6) {
-      adrPts = 12;
+      adrPts = 8;
     } else {
-      adrPts = 7;
+      adrPts = 5;
     }
 
-    // Pillar 3: VCP Tightness & Volume Dry-Up (max 25)
+    // Pillar 3: VCP Tightness, Volume Dry-Up & EMA10 Proximity (max 25)
     const tightScore = Number(r.tightness_score || 0);
     const volScore = Number(r.vol_score || 0);
     const isTight = Boolean(r.is_tight);
     const isDry = Boolean(r.is_dry);
-    const extPct = Math.abs(Number(r.ext_pct || 0));
+    const extPct = Number(r.ext_pct || 0);
 
     let tvRaw = Math.round(((tightScore + volScore) / 40) * 18);
     if (isTight && isDry) {
@@ -308,8 +308,10 @@ export function computeConviction({
       tvRaw += 2;
       tags.push('💧 Vol Dry-Up');
     }
-    if (extPct <= 0.035) {
+    if (extPct >= -0.01 && extPct <= 0.025) {
       tvRaw += 3;
+    } else if (extPct > 0.045) {
+      tvRaw -= 5;
     }
     tightnessVolPts = clamp(tvRaw, 0, 25);
 
@@ -353,8 +355,8 @@ export function computeConviction({
       riskRewardPts = 7;
     }
 
-    // Pillar 5: Catalyst, RS & Fundamentals (max 15)
-    const rsScore = Number(r.rs_score || 0);
+    // Pillar 5: Relative Strength (Monster DNA #1), Catalyst & Fundamentals (max 25)
+    const rsRatio = Number(r.rs_ratio || 0);
     const polePct = Number(r.pole_return_pct || 0);
     const effFundScore = Number(fundScore || 0);
     const revGrowth = Number(fr.revenue_growth || 0);
@@ -362,18 +364,38 @@ export function computeConviction({
     const hasNetCash = Boolean(fr.has_net_cash);
     const isAccel = Boolean(fr.is_accelerating);
 
-    let catRaw = Math.round((rsScore / 30) * 8);
-    if (effFundScore >= 55 || revGrowth >= 0.15) catRaw += 3;
+    let rsPts = 1;
+    if (rsRatio >= 1.40) {
+      rsPts = 16;
+      tags.push(`💪 RS ${rsRatio.toFixed(2)}x`);
+    } else if (rsRatio >= 1.25) {
+      rsPts = 13;
+      tags.push(`💪 RS ${rsRatio.toFixed(2)}x`);
+    } else if (rsRatio >= 1.15) {
+      rsPts = 9;
+    } else if (rsRatio >= 1.05) {
+      rsPts = 5;
+    }
+
+    let catRaw = rsPts;
+    if (effFundScore >= 50 || revGrowth >= 0.15) catRaw += 4;
+    else if (effFundScore >= 30) catRaw += 2;
     if (udVol >= 1.2 || isAccel || hasNetCash) catRaw += 2;
-    if (polePct >= 45 || upgradedToCandidate) {
-      catRaw += 2;
+    if (polePct >= 40 || upgradedToCandidate) {
+      catRaw += 3;
       if (polePct >= 45) tags.push(`🚀 +${polePct.toFixed(0)}% Pole`);
     }
-    catalystRsPts = clamp(catRaw, 0, 15);
+    catalystRsPts = clamp(catRaw, 0, 25);
   }
 
   let totalConviction =
     sectorPts + adrPts + tightnessVolPts + riskRewardPts + catalystRsPts;
+
+  // Hard Monster Guard: slow/lagging stocks (RS < 1.10 vs SPY) cannot steal A+ top spots
+  const qRsRatio = Number(r.rs_ratio || 0);
+  if (analysisType === 'qullamaggie' && qRsRatio > 0 && qRsRatio < 1.10) {
+    totalConviction = Math.min(totalConviction, 82);
+  }
 
   if (lifecycleStatus === 'paused') {
     totalConviction = Math.max(0, totalConviction - 8);
@@ -405,17 +427,17 @@ export function computeConviction({
     stop_to_adr: stopToAdr,
     breakdown: {
       sector_pts: sectorPts,
-      sector_max: 20,
+      sector_max: 15,
       adr_pts: adrPts,
-      adr_max: 20,
+      adr_max: 15,
       tightness_vol_pts: tightnessVolPts,
       tightness_vol_max: 25,
       risk_reward_pts: riskRewardPts,
       risk_reward_max: 20,
       catalyst_rs_pts: catalystRsPts,
-      catalyst_rs_max: 15,
+      catalyst_rs_max: 25,
     },
-    tags: tags.slice(0, 4),
+    tags: tags.slice(0, 5),
   };
 }
 
